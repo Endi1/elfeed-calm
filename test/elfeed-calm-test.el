@@ -124,36 +124,36 @@ Elfeed buffers are killed before the database directory is deleted."
 (defconst elfeed-calm-test--fixture-view
   "Reading Room
 
-Prolific Daily  3h
+▾ Prolific Daily  3h
   Prolific Daily post 1
   Prolific Daily post 2
   Prolific Daily post 3
 
-Served Journal  1d
+▾ Served Journal  1d
   Served Journal post 1
   Served Journal post 2
 
-Weekly Notes  3d
+▾ Weekly Notes  3d
   Weekly Notes post 1
   Weekly Notes post 2
   Weekly Notes post 3
 
-Weekly Notes  3d
+▾ Weekly Notes  3d
   Weekly Notes post 1
   https://beta.example/feed/post-2
 
-Served Blog  30d
+▾ Served Blog  30d
   Served Blog post 1
   Served Blog post 2
 
-Dormant Diary  1y
+▾ Dormant Diary  1y
   Dormant Diary post 1
   Dormant Diary post 2
   Dormant Diary post 3
 
-https://quiet.example/feed
+  https://quiet.example/feed
 
-https://silent.example/feed
+  https://silent.example/feed
 "
   "The Reading Room's text for the fixture.
 Between a feed's title and its age are a plain space and a space
@@ -183,16 +183,16 @@ newest entries, read or unread and of any age, newest first."
     (should (equal (buffer-substring-no-properties (point-min) (point-max))
                    elfeed-calm-test--fixture-view))
     (should (equal (elfeed-calm-test--runs 'elfeed-calm-feed-id)
-                   '(("Prolific Daily  3h\n" . "https://prolific.example/feed")
-                     ("Served Journal  1d\n"
+                   '(("▾ Prolific Daily  3h\n" . "https://prolific.example/feed")
+                     ("▾ Served Journal  1d\n"
                       . "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss")
-                     ("Weekly Notes  3d\n" . "https://alpha.example/feed")
-                     ("Weekly Notes  3d\n" . "https://beta.example/feed")
-                     ("Served Blog  30d\n"
+                     ("▾ Weekly Notes  3d\n" . "https://alpha.example/feed")
+                     ("▾ Weekly Notes  3d\n" . "https://beta.example/feed")
+                     ("▾ Served Blog  30d\n"
                       . "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom")
-                     ("Dormant Diary  1y\n" . "https://dormant.example/feed")
-                     ("https://quiet.example/feed\n" . "https://quiet.example/feed")
-                     ("https://silent.example/feed\n" . "https://silent.example/feed"))))
+                     ("▾ Dormant Diary  1y\n" . "https://dormant.example/feed")
+                     ("  https://quiet.example/feed\n" . "https://quiet.example/feed")
+                     ("  https://silent.example/feed\n" . "https://silent.example/feed"))))
     (should (equal (seq-take (elfeed-calm-test--runs 'elfeed-calm-entry-id) 3)
                    '(("  Prolific Daily post 1\n" "https://prolific.example/feed"
                       . "https://prolific.example/feed/post-1")
@@ -282,27 +282,27 @@ the mode line shows a count."
     (should (equal (buffer-substring-no-properties (point-min) (point-max))
                    "Reading Room
 
-Dormant Diary  14m
+▾ Dormant Diary  14m
   Dormant Diary post 1
 
-Prolific Daily  3h
+▾ Prolific Daily  3h
   Prolific Daily post 1
 
-Served Journal  1d
+▾ Served Journal  1d
   Served Journal post 1
 
-Weekly Notes  3d
+▾ Weekly Notes  3d
   Weekly Notes post 1
 
-Weekly Notes  3d
+▾ Weekly Notes  3d
   Weekly Notes post 1
 
-Served Blog  30d
+▾ Served Blog  30d
   Served Blog post 1
 
-https://quiet.example/feed
+  https://quiet.example/feed
 
-https://silent.example/feed
+  https://silent.example/feed
 "))))
 
 (ert-deftest elfeed-calm-test-ignores-search-filter ()
@@ -371,7 +371,7 @@ first article they stay put and say so."
                    '(user-error "No previous article")))
     (should (equal (elfeed-calm-test--line) "  Prolific Daily post 1"))
     (should (bolp))
-    (elfeed-calm-test--goto "https://quiet.example/feed")
+    (elfeed-calm-test--goto "  https://quiet.example/feed")
     (execute-kbd-macro (kbd "p"))
     (should (equal (elfeed-calm-test--line) "  Dormant Diary post 3"))
     (should (equal (should-error (execute-kbd-macro (kbd "n")))
@@ -385,20 +385,20 @@ At the last or first heading they stay put and say so."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (execute-kbd-macro (kbd "N"))
-    (should (equal (elfeed-calm-test--line) "Prolific Daily  3h"))
+    (should (equal (elfeed-calm-test--line) "▾ Prolific Daily  3h"))
     (should (bolp))
     (elfeed-calm-test--goto "  Served Blog post 2")
     (execute-kbd-macro (kbd "P"))
-    (should (equal (elfeed-calm-test--line) "Served Blog  30d"))
+    (should (equal (elfeed-calm-test--line) "▾ Served Blog  30d"))
     (execute-kbd-macro (kbd "N N N"))
-    (should (equal (elfeed-calm-test--line) "https://silent.example/feed"))
+    (should (equal (elfeed-calm-test--line) "  https://silent.example/feed"))
     (should (equal (should-error (execute-kbd-macro (kbd "N")))
                    '(user-error "No next feed")))
-    (should (equal (elfeed-calm-test--line) "https://silent.example/feed"))
-    (elfeed-calm-test--goto "Prolific Daily  3h")
+    (should (equal (elfeed-calm-test--line) "  https://silent.example/feed"))
+    (elfeed-calm-test--goto "▾ Prolific Daily  3h")
     (should (equal (should-error (execute-kbd-macro (kbd "P")))
                    '(user-error "No previous feed")))
-    (should (equal (elfeed-calm-test--line) "Prolific Daily  3h"))))
+    (should (equal (elfeed-calm-test--line) "▾ Prolific Daily  3h"))))
 
 (ert-deftest elfeed-calm-test-jump-to-feed ()
   "j moves to the heading of a feed chosen with completion.
@@ -407,7 +407,7 @@ their feed IDs; a unique title is offered as it is."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (execute-kbd-macro (kbd "j Dorm TAB RET"))
-    (should (equal (elfeed-calm-test--line) "Dormant Diary  1y"))
+    (should (equal (elfeed-calm-test--line) "▾ Dormant Diary  1y"))
     (should (bolp))
     (execute-kbd-macro (kbd "j Weekly TAB b TAB RET"))
     (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
@@ -437,7 +437,7 @@ the article undims it again.  On any other line RET is an error."
       (should (elfeed-tagged-p 'unread entry))
       (should (equal (elfeed-calm-test--dimmed) '("Prolific Daily post 1"))))
     (switch-to-buffer "*elfeed-calm*")
-    (dolist (line '("Reading Room" "" "Served Journal  1d"))
+    (dolist (line '("Reading Room" "" "▾ Served Journal  1d"))
       (elfeed-calm-test--goto line)
       (should (equal (should-error (execute-kbd-macro (kbd "RET")))
                      '(user-error "No article on this line")))
@@ -638,12 +638,229 @@ point on the line of the article shown last."
       (should (equal (buffer-name) "*elfeed-search*"))
       (should (equal (elfeed-calm-test--room-line) "  Served Journal post 1")))))
 
+;;; Folding
+
+(defconst elfeed-calm-test--folded-view
+  "Reading Room
+
+▸ Prolific Daily  3h
+
+▸ Served Journal  1d
+
+▸ Weekly Notes  3d
+
+▸ Weekly Notes  3d
+
+▸ Served Blog  30d
+
+▸ Dormant Diary  1y
+
+  https://quiet.example/feed
+
+  https://silent.example/feed
+"
+  "The Reading Room's text for the fixture with every feed folded.")
+
+(defun elfeed-calm-test--view ()
+  "Return the text of the current buffer."
+  (buffer-substring-no-properties (point-min) (point-max)))
+
+(ert-deftest elfeed-calm-test-fold-feed ()
+  "TAB folds the current feed to its heading and unfolds it again.
+Folding from an article leaves point on the feed's heading.  A feed
+without articles has nothing to fold, and elsewhere there is no feed."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (execute-kbd-macro (kbd "TAB"))
+    (should (equal (elfeed-calm-test--line) "▸ Served Journal  1d"))
+    (should (bolp))
+    (execute-kbd-macro (kbd "TAB"))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+    (should (equal (elfeed-calm-test--line) "▾ Served Journal  1d"))
+    (elfeed-calm-test--goto "  https://quiet.example/feed")
+    (should (equal (should-error (execute-kbd-macro (kbd "TAB")))
+                   '(user-error "This feed has no articles")))
+    (dolist (line '("Reading Room" ""))
+      (elfeed-calm-test--goto line)
+      (should (equal (should-error (execute-kbd-macro (kbd "TAB")))
+                     '(user-error "No feed on this line"))))))
+
+(ert-deftest elfeed-calm-test-fold-all-feeds ()
+  "S-TAB folds every feed if any is unfolded, and otherwise unfolds all.
+From an article, point ends on that article's feed heading."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Weekly Notes post 2")
+    (execute-kbd-macro (kbd "<backtab>"))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--folded-view))
+    (should (equal (elfeed-calm-test--line) "▸ Weekly Notes  3d"))
+    (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                   "https://alpha.example/feed"))
+    (execute-kbd-macro (kbd "<backtab>"))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+    (elfeed-calm-test--goto "  Served Blog post 1")
+    (execute-kbd-macro (kbd "<backtab> TAB <backtab>"))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--folded-view))
+    (execute-kbd-macro (kbd "<backtab>"))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+    (should (equal (elfeed-calm-test--line) "▾ Served Blog  30d"))))
+
+(ert-deftest elfeed-calm-test-fold-keeps-window ()
+  "Folding or unfolding leaves point's line on its row of the window.
+If the feed's heading was above the window, it comes to the top row."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (set-window-start nil (progn (elfeed-calm-test--goto "  Served Journal post 1")
+                                 (point)))
+    (forward-line 1)
+    (execute-kbd-macro (kbd "TAB"))
+    (should (equal (buffer-substring-no-properties (window-start) (point))
+                   ""))
+    (should (equal (elfeed-calm-test--line) "▸ Served Journal  1d"))
+    (set-window-start nil (progn (elfeed-calm-test--goto "▾ Served Blog  30d")
+                                 (point)))
+    (elfeed-calm-test--goto "  Dormant Diary post 2")
+    (execute-kbd-macro (kbd "<backtab>"))
+    (should (equal (buffer-substring-no-properties (window-start) (point))
+                   "▸ Weekly Notes  3d\n\n▸ Served Blog  30d\n\n"))
+    (execute-kbd-macro (kbd "<backtab>"))
+    (should (equal (buffer-substring-no-properties (window-start) (point))
+                   "▾ Served Blog  30d
+  Served Blog post 1
+  Served Blog post 2
+
+"))))
+
+(ert-deftest elfeed-calm-test-folds-belong-to-buffer ()
+  "Each Reading Room buffer keeps its own folds, by feed, across redraws.
+A feed stays folded after g, even when it moves, and after reopening
+the Reading Room; another feed of the same title does not.  Another
+Reading Room buffer starts unfolded."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+    (execute-kbd-macro (kbd "TAB"))
+    (elfeed-calm-test--goto "▾ Weekly Notes  3d")
+    (execute-kbd-macro (kbd "TAB"))
+    (elfeed-calm-test--add-feed
+     "https://dormant.example/feed" "Dormant Diary" '(0.01))
+    (execute-kbd-macro (kbd "g"))
+    (let ((view "Reading Room
+
+▸ Dormant Diary  14m
+
+▾ Prolific Daily  3h
+  Prolific Daily post 1
+  Prolific Daily post 2
+  Prolific Daily post 3
+
+▾ Served Journal  1d
+  Served Journal post 1
+  Served Journal post 2
+
+▸ Weekly Notes  3d
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+▾ Served Blog  30d
+  Served Blog post 1
+  Served Blog post 2
+
+  https://quiet.example/feed
+
+  https://silent.example/feed
+"))
+      (should (equal (elfeed-calm-test--view) view))
+      (call-interactively #'elfeed-calm)
+      (should (equal (elfeed-calm-test--view) view))
+      (let ((old (current-buffer)))
+        (unwind-protect
+            (progn
+              (rename-buffer "old Reading Room")
+              (call-interactively #'elfeed-calm)
+              (should (equal (buffer-name) "*elfeed-calm*"))
+              (should-not (string-search "▸" (elfeed-calm-test--view)))
+              (with-current-buffer old
+                (should (equal (elfeed-calm-test--view) view))))
+          (kill-buffer old))))))
+
+(ert-deftest elfeed-calm-test-navigation-skips-folded ()
+  "n and p skip folded feeds; other keys work on folded feeds as before.
+Past the last or first unfolded article n and p stay put and say so.
+N, P and j reach folded headings, and the article keys say there is
+no article on them."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 1")
+    (execute-kbd-macro (kbd "TAB"))
+    (elfeed-calm-test--goto "  Prolific Daily post 3")
+    (execute-kbd-macro (kbd "TAB n"))
+    (should (equal (should-error (execute-kbd-macro (kbd "p")))
+                   '(user-error "No previous article")))
+    (should (equal (elfeed-calm-test--line) "  Weekly Notes post 1"))
+    (elfeed-calm-test--goto "  Dormant Diary post 1")
+    (execute-kbd-macro (kbd "TAB p"))
+    (should (equal (should-error (execute-kbd-macro (kbd "n")))
+                   '(user-error "No next article")))
+    (should (equal (elfeed-calm-test--line) "  Served Blog post 2"))
+    (goto-char (point-min))
+    (execute-kbd-macro (kbd "N N"))
+    (should (equal (elfeed-calm-test--line) "▸ Served Journal  1d"))
+    (execute-kbd-macro (kbd "P"))
+    (should (equal (elfeed-calm-test--line) "▸ Prolific Daily  3h"))
+    (execute-kbd-macro (kbd "j Served SPC J TAB RET"))
+    (should (equal (elfeed-calm-test--line) "▸ Served Journal  1d"))
+    (dolist (key '("RET" "SPC" "b" "u"))
+      (should (equal (should-error (execute-kbd-macro (kbd key)))
+                     '(user-error "No article on this line"))))
+    (should (equal (buffer-name) "*elfeed-calm*"))
+    (should-not (get-buffer "*elfeed-entry*"))))
+
+(ert-deftest elfeed-calm-test-article-walk-skips-folded ()
+  "An article's n and p skip folded feeds, even its own once folded.
+If the shown article's feed is folded after it was shown, n and p go on
+from that feed's heading, wherever the Reading Room's point has moved,
+and quitting puts point on that heading."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((window (selected-window)))
+      (elfeed-calm-test--goto "  Served Journal post 2")
+      (execute-kbd-macro (kbd "SPC TAB"))
+      (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+      (execute-kbd-macro (kbd "C-x o p"))
+      (should (string-prefix-p "Title: Prolific Daily post 3\n" (buffer-string)))
+      (execute-kbd-macro (kbd "n"))
+      (should (eq elfeed-show-entry
+                  (elfeed-calm-test--entry "https://alpha.example/feed" 1)))
+      (should (equal (elfeed-calm-test--room-line) "  Weekly Notes post 1"))
+      (execute-kbd-macro (kbd "C-x o TAB"))
+      (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+      (execute-kbd-macro (kbd "C-x o q"))
+      (should (eq (selected-window) window))
+      (should (equal (buffer-name) "*elfeed-calm*"))
+      (should (equal (elfeed-calm-test--line) "▸ Weekly Notes  3d"))
+      (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                     "https://alpha.example/feed")))))
+
+(ert-deftest elfeed-calm-test-read-state-while-folded ()
+  "An article marked read while its feed is folded is dimmed once unfolded."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 1")
+    (execute-kbd-macro (kbd "SPC TAB C-x o - C-a C-k unread RET C-x o TAB"))
+    (should (equal (elfeed-calm-test--dimmed)
+                   '("Prolific Daily post 1" "Served Journal post 1")))))
+
 (ert-deftest elfeed-calm-test-evil-normal-state-keys ()
   "With `evil-mode', the Reading Room's normal state has its own keys.
 g j and g k move by article, ] ] and [ [ by feed, and J jumps to a
-feed, while j and k still move by line.  g O previews an article, RET
-opens it, g o and g x browse it and u toggles it unread; SPC is left
-to evil.  g r redraws, and q, Z Z and Z Q quit."
+feed, while j and k still move by line.  TAB folds a feed, as does
+S-TAB all feeds.  g O previews an article, RET opens it, g o and g x
+browse it and u toggles it unread; SPC is left to evil.  g r redraws,
+and q, Z Z and Z Q quit."
   (elfeed-calm-test-with-fixture
     (unwind-protect
         (let* ((urls nil)
@@ -654,17 +871,23 @@ to evil.  g r redraws, and q, Z Z and Z Q quit."
           (execute-kbd-macro (kbd "g j g j"))
           (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
           (execute-kbd-macro (kbd "] ]"))
-          (should (equal (elfeed-calm-test--line) "Served Journal  1d"))
+          (should (equal (elfeed-calm-test--line) "▾ Served Journal  1d"))
           (execute-kbd-macro (kbd "k"))
           (should (equal (elfeed-calm-test--line) ""))
           (execute-kbd-macro (kbd "j"))
-          (should (equal (elfeed-calm-test--line) "Served Journal  1d"))
+          (should (equal (elfeed-calm-test--line) "▾ Served Journal  1d"))
           (execute-kbd-macro (kbd "g k"))
           (should (equal (elfeed-calm-test--line) "  Prolific Daily post 3"))
           (execute-kbd-macro (kbd "[ ["))
-          (should (equal (elfeed-calm-test--line) "Prolific Daily  3h"))
+          (should (equal (elfeed-calm-test--line) "▾ Prolific Daily  3h"))
           (execute-kbd-macro (kbd "J Dorm TAB RET"))
-          (should (equal (elfeed-calm-test--line) "Dormant Diary  1y"))
+          (should (equal (elfeed-calm-test--line) "▾ Dormant Diary  1y"))
+          (execute-kbd-macro (kbd "TAB"))
+          (should (equal (elfeed-calm-test--line) "▸ Dormant Diary  1y"))
+          (execute-kbd-macro (kbd "<backtab>"))
+          (should (equal (elfeed-calm-test--view) elfeed-calm-test--folded-view))
+          (execute-kbd-macro (kbd "<backtab>"))
+          (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
           (elfeed-calm-test--goto "  Prolific Daily post 1")
           (execute-kbd-macro (kbd "u"))
           (should-not (elfeed-calm-test--dimmed))

@@ -20,11 +20,14 @@
 ;; Move between articles with n and p, between feeds with N and P, or
 ;; jump to a feed with j.  RET opens an article in Elfeed's article
 ;; view and marks it read, SPC previews it without marking it, b opens
-;; its link in a browser and u toggles its unread tag.  In evil's
-;; normal state the keys follow evil-collection's conventions instead.
-;; In an article opened from the Reading Room, Elfeed's next and
-;; previous commands follow the Reading Room, and quitting returns to
-;; it.
+;; its link in a browser and u toggles its unread tag.  TAB folds or
+;; unfolds the current feed, hiding its articles under its heading, and
+;; S-TAB folds every feed, or unfolds them all if all are folded.  Folds
+;; last as long as the buffer, across redraws, and article navigation
+;; skips folded feeds.  In evil's normal state the keys follow
+;; evil-collection's conventions instead.  In an article opened from
+;; the Reading Room, Elfeed's next and previous commands follow the
+;; Reading Room, and quitting returns to it.
 ;;
 ;; The Reading Room reads the local database only.  It never fetches,
 ;; and it ignores the filter and result limit of the Elfeed search
@@ -117,14 +120,18 @@ entries whose feed ID is ACCOUNT::FEED-URL."
                                   (elfeed-calm-group-feed-id b))
                        (> (funcall key a) (funcall key b))))))))
 
-(defun elfeed-calm--heading (group)
+(defun elfeed-calm--heading (group folded)
   "Return the heading line of GROUP, its age aligned to the right edge.
-The age is how long ago the newest entry was published, in whole
-minutes, hours, days or years.  A plain space always separates title
-and age.  The stretch after it aligns the age one column short of the
-window edge, where a terminal would wrap, and shrinks to nothing when
-the window is too narrow."
+The title follows ▸ if FOLDED is non-nil, ▾ otherwise, or two spaces
+if GROUP has no entries.  The age is how long ago the newest entry was
+published, in whole minutes, hours, days or years.  A plain space
+always separates title and age.  The stretch after it aligns the age
+one column short of the window edge, where a terminal would wrap, and
+shrinks to nothing when the window is too narrow."
   (concat
+   (cond ((null (elfeed-calm-group-entries group)) "  ")
+         (folded "▸ ")
+         (t "▾ "))
    (propertize (elfeed-calm-group-title group) 'face 'elfeed-calm-feed-heading)
    (when-let* ((date (elfeed-calm-group-date group))
                (minutes (floor (max 0 (- (float-time) date)) 60))
@@ -142,6 +149,26 @@ the window is too narrow."
 (defvar-local elfeed-calm--groups nil
   "The groups shown in the Reading Room in this buffer, in order.")
 
+(defvar-local elfeed-calm--folded nil
+  "The feed IDs of the feeds folded in this buffer.")
+
+(defun elfeed-calm--insert-group (group)
+  "Insert GROUP's heading and, unless the feed is folded, its articles."
+  (let* ((id (elfeed-calm-group-feed-id group))
+         (folded (member id elfeed-calm--folded)))
+    (insert (propertize (elfeed-calm--heading group folded)
+                        'elfeed-calm-feed-id id))
+    (unless folded
+      (dolist (entry (elfeed-calm-group-entries group))
+        ;; Title as in the Elfeed search buffer, falling back to the link.
+        (let ((title (or (elfeed-meta entry :title) (elfeed-entry-title entry))))
+          (when (member title '(nil ""))
+            (setq title (elfeed-entry-link entry)))
+          (unless (memq 'unread (elfeed-entry-tags entry))
+            (setq title (propertize title 'face 'elfeed-calm-read-article)))
+          (insert (propertize (concat "  " title "\n")
+                              'elfeed-calm-entry-id (elfeed-entry-id entry))))))))
+
 (defun elfeed-calm--redraw (&rest _)
   "Redraw the Reading Room in the current buffer from the database."
   (let ((inhibit-read-only t)
@@ -152,18 +179,8 @@ the window is too narrow."
     (unless groups
       (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
     (dolist (group groups)
-      (insert "\n" (propertize (elfeed-calm--heading group)
-                               'elfeed-calm-feed-id
-                               (elfeed-calm-group-feed-id group)))
-      (dolist (entry (elfeed-calm-group-entries group))
-        ;; Title as in the Elfeed search buffer, falling back to the link.
-        (let ((title (or (elfeed-meta entry :title) (elfeed-entry-title entry))))
-          (when (member title '(nil ""))
-            (setq title (elfeed-entry-link entry)))
-          (unless (memq 'unread (elfeed-entry-tags entry))
-            (setq title (propertize title 'face 'elfeed-calm-read-article)))
-          (insert (propertize (concat "  " title "\n")
-                              'elfeed-calm-entry-id (elfeed-entry-id entry))))))
+      (insert "\n")
+      (elfeed-calm--insert-group group))
     (goto-char (point-min))))
 
 ;; Reading Room commands
@@ -178,13 +195,16 @@ the window is too narrow."
   "RET" #'elfeed-calm-open
   "SPC" #'elfeed-calm-preview
   "b" #'elfeed-calm-browse-url
-  "u" #'elfeed-calm-toggle-unread)
+  "u" #'elfeed-calm-toggle-unread
+  "TAB" #'elfeed-calm-toggle-feed
+  "<backtab>" #'elfeed-calm-toggle-all-feeds)
 
 (define-derived-mode elfeed-calm-mode special-mode "Elfeed-Calm"
   "Major mode for the Elfeed Reading Room.
 Each heading line carries its feed ID in the `elfeed-calm-feed-id'
 text property, and each article line its entry ID in the
-`elfeed-calm-entry-id' text property.
+`elfeed-calm-entry-id' text property.  A folded feed's article lines
+are left out of the buffer.
 
 Long lines wrap at word boundaries, so that in a narrow window a
 heading's age moves to the next screen line whole.
@@ -197,9 +217,10 @@ heading's age moves to the next screen line whole.
 
 ;; In evil's normal state, which shadows the keys above, the Reading
 ;; Room follows evil-collection's conventions, leaving j, k and SPC to
-;; evil.
+;; evil.  Evil leaves <backtab> alone, but takes TAB for jumping.
 (with-eval-after-load 'evil
   (evil-define-key* 'normal elfeed-calm-mode-map
+    (kbd "TAB") #'elfeed-calm-toggle-feed
     "gj" #'elfeed-calm-next-article
     "gk" #'elfeed-calm-previous-article
     "]]" #'elfeed-calm-next-feed
@@ -273,6 +294,73 @@ completion.  Feeds sharing a title are told apart by their feed IDs."
                (user-error "No such feed"))))
    elfeed-calm-mode)
   (goto-char (elfeed-calm--find 'elfeed-calm-feed-id feed-id)))
+
+(defun elfeed-calm--line-feed ()
+  "Return the feed ID of the heading or article on this line, or nil."
+  (or (get-text-property (pos-bol) 'elfeed-calm-feed-id)
+      (when-let* ((id (get-text-property (pos-bol) 'elfeed-calm-entry-id)))
+        (elfeed-entry-feed-id (elfeed-db-get-entry id)))))
+
+(defun elfeed-calm--refold (folded)
+  "Fold the feeds whose IDs are in FOLDED and unfold all others.
+Redraw only the feeds whose fold changes, moving point to the heading
+of its feed if that is one of them.  The line point ends on keeps its
+row in the selected window, or comes to the top row if it was above
+the window, so that nothing moves but the lines folded or unfolded."
+  (let* ((changed (cl-loop for group in elfeed-calm--groups
+                           for id = (elfeed-calm-group-feed-id group)
+                           when (xor (member id folded)
+                                     (member id elfeed-calm--folded))
+                           collect group))
+         (id (elfeed-calm--line-feed))
+         (line (if (member id folded)
+                   (elfeed-calm--find 'elfeed-calm-feed-id id)
+                 (pos-bol)))
+         (row (if (< line (window-start))
+                  0
+                (count-screen-lines (window-start) line)))
+         (inhibit-read-only t))
+    (setq elfeed-calm--folded folded)
+    ;; Point and window starts in a redrawn feed end on its heading.
+    (dolist (group changed)
+      (save-excursion
+        (goto-char (elfeed-calm--find 'elfeed-calm-feed-id
+                                      (elfeed-calm-group-feed-id group)))
+        (delete-region (point)
+                       (progn (forward-line 1)
+                              (while (get-text-property
+                                      (point) 'elfeed-calm-entry-id)
+                                (forward-line 1))
+                              (point)))
+        (elfeed-calm--insert-group group)))
+    (set-window-start nil (save-excursion (forward-line 0)
+                                          (vertical-motion (- row))
+                                          (point)))))
+
+(defun elfeed-calm-toggle-feed ()
+  "Fold or unfold the feed whose heading or article is on this line.
+Folding hides the feed's articles and leaves its heading, where point
+moves if it was on one of them."
+  (interactive nil elfeed-calm-mode)
+  (let ((id (or (elfeed-calm--line-feed) (user-error "No feed on this line"))))
+    (unless (elfeed-calm-group-entries
+             (cl-find id elfeed-calm--groups :key #'elfeed-calm-group-feed-id
+                      :test #'equal))
+      (user-error "This feed has no articles"))
+    (elfeed-calm--refold (if (member id elfeed-calm--folded)
+                             (remove id elfeed-calm--folded)
+                           (cons id elfeed-calm--folded)))))
+
+(defun elfeed-calm-toggle-all-feeds ()
+  "Fold all feeds if any is unfolded, or else unfold them all.
+If point is on an article, it moves to the article's feed heading."
+  (interactive nil elfeed-calm-mode)
+  (let ((ids (cl-loop for group in elfeed-calm--groups
+                      when (elfeed-calm-group-entries group)
+                      collect (elfeed-calm-group-feed-id group))))
+    (elfeed-calm--refold (unless (cl-subsetp ids elfeed-calm--folded
+                                             :test #'equal)
+                           ids))))
 
 (defun elfeed-calm--entry ()
   "Return the entry on the current line, or signal a `user-error'."
@@ -382,18 +470,25 @@ Reading Room ROOM and returns to WINDOW; see `elfeed-calm-article-mode'."
       (with-current-buffer elfeed-calm--room
         (elfeed-calm--update-entry entry)))))
 
+(defun elfeed-calm--entry-line (entry)
+  "Return the start of ENTRY's line, or of its feed's heading if folded.
+Return nil if neither is in the current buffer."
+  (let ((feed-id (elfeed-entry-feed-id entry)))
+    (if (member feed-id elfeed-calm--folded)
+        (elfeed-calm--find 'elfeed-calm-feed-id feed-id)
+      (elfeed-calm--find 'elfeed-calm-entry-id (elfeed-entry-id entry)))))
+
 (defun elfeed-calm--article-step (direction)
   "Open the Reading Room's article after the shown one and mark it read.
-With DIRECTION -1 instead of 1, open the one before it.  The Reading
-Room's point follows."
+With DIRECTION -1 instead of 1, open the one before it.  If the shown
+article's feed is folded, go on from its heading.  The Reading Room's
+point follows."
   (let ((entry elfeed-show-entry)
         (room elfeed-calm--room)
         (window elfeed-calm--window))
     (with-current-buffer room
       (let ((pos (save-excursion
-                   (goto-char (or (elfeed-calm--find 'elfeed-calm-entry-id
-                                                     (elfeed-entry-id entry))
-                                  (point)))
+                   (goto-char (or (elfeed-calm--entry-line entry) (point)))
                    (elfeed-calm--goto 'elfeed-calm-entry-id direction
                                       "article"))))
         (goto-char pos)
@@ -432,8 +527,9 @@ Room's point follows."
 (defun elfeed-calm-article-quit (&optional kill)
   "Quit the article with `quit-window' and return to the Reading Room.
 Select the window the article was opened from, show the Reading Room
-there and move to the line of this article, unless point is on it
-already.  With prefix argument KILL, kill the article's buffer."
+there and move to the line of this article, or to its feed's heading
+if the feed is folded, unless point is on that line already.  With
+prefix argument KILL, kill the article's buffer."
   (interactive "P" elfeed-calm-article-mode)
   (let ((entry elfeed-show-entry)
         (room elfeed-calm--room)
@@ -443,8 +539,7 @@ already.  With prefix argument KILL, kill the article's buffer."
       (when (window-live-p window)
         (select-window window))
       (switch-to-buffer room nil t)
-      (let ((pos (elfeed-calm--find 'elfeed-calm-entry-id
-                                    (elfeed-entry-id entry))))
+      (let ((pos (elfeed-calm--entry-line entry)))
         (when (and pos (/= pos (pos-bol)))
           (goto-char pos))))))
 

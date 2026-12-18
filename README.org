@@ -33,15 +33,16 @@ article without a title shows its link.  The user option
 =elfeed-calm-articles-per-feed= sets how many articles each feed shows;
 it defaults to 3.
 
-Each heading shows how long ago the feed last published, in whole
-minutes, hours, days or years (=14m=, =3h=, =30d=, =1y=), aligned to
-the right edge of the window; a feed without stored entries shows no
-age.  The alignment follows the window as it is resized.  In a window
-too narrow for both, the age follows the title after a space, wrapped
-onto the next screen line if need be, since long lines wrap at word
-boundaries.  Read articles keep their place in the list and are shown
-dimmed.  The view shows no unread counts, neither in the buffer nor in
-the header or mode line.
+Each heading starts with =▾=, or =▸= while the feed is folded; a feed
+without stored entries has neither, and shows no age.  Every other
+heading shows how long ago the feed last published, in whole minutes,
+hours, days or years (=14m=, =3h=, =30d=, =1y=), aligned to the right
+edge of the window.  The alignment follows the window as it is
+resized.  In a window too narrow for both, the age follows the title
+after a space, wrapped onto the next screen line if need be, since long
+lines wrap at word boundaries.  Read articles keep their place in the
+list and are shown dimmed.  The view shows no unread counts, neither in
+the buffer nor in the header or mode line.
 
 The faces inherit standard faces, so they follow your theme.
 Customize them with =M-x customize-group RET elfeed-calm=:
@@ -68,6 +69,8 @@ it.
 | =SPC=     | =g O=                 | Preview the article in another window, leaving it unread   |
 | =b=       | =g o=, =g x=          | Open the article's link with =browse-url= and mark it read |
 | =u=       | =u=                   | Toggle the article's =unread= tag                          |
+| =TAB=     | =TAB=                 | Fold or unfold the current feed                            |
+| =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
 | =g=       | =g r=                 | Redraw from the database                                   |
 | =q=       | =q=, =Z Z=, =Z Q=     | Quit                                                       |
 
@@ -75,13 +78,30 @@ With [[https://github.com/emacs-evil/evil][evil]], the second column applies in 
 shadows the first.  It follows evil-collection's conventions and leaves
 =j=, =k=, =SPC= and evil's other keys to evil.
 
-=n= and =p= skip headings and blank lines, and say so when there is no
-further article.  In =j=, feeds sharing a title are told apart by
-their feed ID, usually its URL.  With a prefix argument, =b= uses
-=browse-url-secondary-browser-function=, and it asks first if
+=n= and =p= skip headings, blank lines and folded feeds, and say so
+when there is no further article.  In =j=, feeds sharing a title are
+told apart by their feed ID, usually its URL.  With a prefix argument,
+=b= uses =browse-url-secondary-browser-function=, and it asks first if
 =elfeed-confirm-browse-url= says so, as in Elfeed's search buffer.
 Whenever these keys change whether an article is read, its line is
 dimmed or undimmed in place; the feeds are not reordered.
+
+** Folding
+
+Folding a feed hides its articles and leaves its heading.  =TAB= folds
+or unfolds the feed whose heading or article point is on; =S-TAB=
+folds every feed if any is unfolded, and otherwise unfolds them all.
+Feeds without articles have nothing to fold.  If point was on an
+article that gets hidden, it moves to the article's feed heading.  The
+line point ends on keeps its place in the window, so only the folded
+or unfolded lines move.
+
+Folds belong to the Reading Room buffer and follow feeds, not titles
+or positions: they last across =g= and =M-x elfeed-calm= while the
+buffer lives, but are not saved, so a new Reading Room buffer starts
+with every feed unfolded.  Feed keys (=N=, =P=, =j=) reach folded
+feeds as usual; on a folded heading, as on any heading, the article
+keys say there is no article on the line.
 
 ** Reading an article
 
@@ -93,12 +113,15 @@ the same article view.
 In an article opened from the Reading Room, Elfeed's next and previous
 commands (=n= and =p=, and =SPC= and =DEL= past the end or start of the
 article) walk the Reading Room's articles in the order shown there,
-across feeds, instead of the search buffer's.  Each article reached
-this way is marked read, and the Reading Room's point follows it.
-Past the first or last article they stay put and say so.  Quitting the
-article (=q=) selects the window it was opened from, shows the Reading
-Room there and puts point on the line of the article shown last;
-without moving to another article, point is exactly where it was.
+across feeds, skipping folded ones, instead of the search buffer's.
+Each article reached this way is marked read, and the Reading Room's
+point follows it.  Past the first or last article they stay put and
+say so.  If the article's own feed has been folded since, they go on
+from that feed's heading.  Quitting the article (=q=) selects the
+window it was opened from, shows the Reading Room there and puts point
+on the line of the article shown last, or on its feed's heading if the
+feed is folded; without moving to another article, point is exactly
+where it was.
 Marking the article unread there (=u=) undims its line too.
 
 The Reading Room takes over Elfeed's commands, not keys:
