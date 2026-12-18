@@ -19,15 +19,16 @@
 The clock stands still at this time while a test runs, so that the
 ages shown in the Reading Room never depend on how long a test takes.")
 
-(defun elfeed-calm-test--add-feed (url title days-ago)
+(defun elfeed-calm-test--add-feed (url title days-ago &optional first)
   "Store a feed at URL titled TITLE with one entry per element of DAYS-AGO.
-Each element is an entry's age in days before `elfeed-calm-test--now'."
+Each element is an entry's age in days before `elfeed-calm-test--now'.
+The entries are numbered from FIRST, or 1, in their IDs and titles."
   (let ((feed (elfeed-db-get-feed url)))
     (setf (elfeed-feed-url feed) url
           (elfeed-feed-title feed) title)
     (elfeed-db-add
      (cl-loop for days in days-ago
-              for n from 1
+              for n from (or first 1)
               collect (elfeed-entry--create
                        :id (cons url (format "%s/post-%d" url n))
                        :feed-id url
@@ -53,8 +54,10 @@ The database also holds \"Former Favourite\", recent but unsubscribed,
 and \"Former Served\", recent but from an account no longer subscribed.
 
 `float-time' returns `elfeed-calm-test--now' throughout.  Fetching
-signals an error.  BODY's window configuration is undone and its
-Elfeed buffers are killed before the database directory is deleted."
+signals an error.  Elfeed's database, new-entry and tag hooks start
+empty, and what BODY adds to them is gone afterwards.  BODY's window
+configuration is undone and its Elfeed buffers are killed before the
+database directory is deleted."
   (declare (indent 0) (debug t))
   `(let* ((elfeed-db nil)
           (elfeed-db-feeds nil)
@@ -68,6 +71,8 @@ Elfeed buffers are killed before the database directory is deleted."
           (elfeed-calm-test--now (float-time))
           (elfeed-new-entry-hook nil)
           (elfeed-db-update-hook nil)
+          (elfeed-tag-hook nil)
+          (elfeed-untag-hook nil)
           (elfeed-feeds '("https://beta.example/feed"
                           ("fever+https://reader@fever.example/api/fever.php"
                            :api-url "https://fever.example/api/fever.php"
@@ -243,9 +248,9 @@ of setting colours."
 
 (ert-deftest elfeed-calm-test-dims-read-articles-in-place ()
   "Read articles keep their place and are dimmed; nothing counts unread.
-After g, an article read elsewhere is dimmed where it was, and one
-marked unread again is no longer dimmed.  Neither the header line nor
-the mode line shows a count."
+An article marked read from Lisp is dimmed where it is at once, and
+one marked unread again is no longer dimmed.  Neither the header line
+nor the mode line shows a count."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (elfeed-tag (elfeed-db-get-entry
@@ -256,7 +261,6 @@ the mode line shows a count."
                    '("https://beta.example/feed"
                      . "https://beta.example/feed/post-2"))
                   'unread)
-    (execute-kbd-macro (kbd "g"))
     (should (equal (buffer-substring-no-properties (point-min) (point-max))
                    elfeed-calm-test--fixture-view))
     (should (equal (seq-filter (lambda (run)
@@ -268,42 +272,6 @@ the mode line shows a count."
     (should-not (local-variable-p 'mode-line-format))
     (should (equal mode-name "Elfeed-Calm"))
     (should-not mode-line-process)))
-
-(ert-deftest elfeed-calm-test-g-redraws-from-database ()
-  "Pressing g picks up new entries and `elfeed-calm-articles-per-feed'."
-  (elfeed-calm-test-with-fixture
-    (call-interactively #'elfeed-calm)
-    (elfeed-calm-test--add-feed
-     "https://dormant.example/feed" "Dormant Diary" '(0.01))
-    (should (equal (buffer-substring-no-properties (point-min) (point-max))
-                   elfeed-calm-test--fixture-view))
-    (let ((elfeed-calm-articles-per-feed 1))
-      (execute-kbd-macro (kbd "g")))
-    (should (equal (buffer-substring-no-properties (point-min) (point-max))
-                   "Reading Room
-
-▾ Dormant Diary  14m
-  Dormant Diary post 1
-
-▾ Prolific Daily  3h
-  Prolific Daily post 1
-
-▾ Served Journal  1d
-  Served Journal post 1
-
-▾ Weekly Notes  3d
-  Weekly Notes post 1
-
-▾ Weekly Notes  3d
-  Weekly Notes post 1
-
-▾ Served Blog  30d
-  Served Blog post 1
-
-  https://quiet.example/feed
-
-  https://silent.example/feed
-"))))
 
 (ert-deftest elfeed-calm-test-ignores-search-filter ()
   "A restrictive filter and result limit in the search buffer change nothing."
@@ -342,9 +310,10 @@ Return the entry of that line, if it is an article."
   "Return the Nth entry of the fixture feed with URL FEED."
   (elfeed-db-get-entry (cons feed (format "%s/post-%d" feed n))))
 
-(defun elfeed-calm-test--dimmed ()
-  "Return the titles dimmed as read in the Reading Room, in buffer order."
-  (with-current-buffer "*elfeed-calm*"
+(defun elfeed-calm-test--dimmed (&optional buffer)
+  "Return the titles dimmed as read in the Reading Room, in buffer order.
+BUFFER is the Reading Room's buffer, by default *elfeed-calm*."
+  (with-current-buffer (or buffer "*elfeed-calm*")
     (cl-loop for (text . face) in (elfeed-calm-test--runs 'face)
              when (eq face 'elfeed-calm-read-article) collect text)))
 
@@ -507,9 +476,8 @@ In a frame already split, with an article opened from search in the
 other window, the article reuses that window, and the Reading Room
 stays in its own, whose point follows the articles shown.  Next goes
 on from the article shown, even after the reader moves point in the
-Reading Room, or from point when a redraw dropped that article.
-Quitting shows search in the other window again and selects the
-Reading Room's, which `quit-window' alone would not."
+Reading Room.  Quitting shows search in the other window again and
+selects the Reading Room's, which `quit-window' alone would not."
   (elfeed-calm-test-with-fixture
     (let ((elfeed-show-entry-switch #'pop-to-buffer))
       (call-interactively #'elfeed-calm)
@@ -532,17 +500,10 @@ Reading Room's, which `quit-window' alone would not."
         (execute-kbd-macro (kbd "n"))
         (should (eq elfeed-show-entry
                     (elfeed-calm-test--entry "https://alpha.example/feed" 1)))
-        (execute-kbd-macro (kbd "n"))
-        (with-selected-window window
-          (let ((elfeed-calm-articles-per-feed 1))
-            (execute-kbd-macro (kbd "g"))))
-        (execute-kbd-macro (kbd "n"))
-        (should (string-prefix-p "Title: Prolific Daily post 1\n"
-                                 (buffer-string)))
-        (execute-kbd-macro (kbd "q"))
+        (execute-kbd-macro (kbd "n q"))
         (should (eq (selected-window) window))
         (should (equal (buffer-name) "*elfeed-calm*"))
-        (should (equal (elfeed-calm-test--line) "  Prolific Daily post 1"))
+        (should (equal (elfeed-calm-test--line) "  Weekly Notes post 2"))
         (should (eq (window-buffer other) (get-buffer "*elfeed-search*")))))))
 
 (ert-deftest elfeed-calm-test-preview-keeps-unread ()
@@ -854,13 +815,244 @@ and quitting puts point on that heading."
     (should (equal (elfeed-calm-test--dimmed)
                    '("Prolific Daily post 1" "Served Journal post 1")))))
 
+;;; Updates and refreshing
+
+(ert-deftest elfeed-calm-test-updates-wait-for-refresh ()
+  "Database updates change nothing in the Reading Room until g.
+A fetch adding entries, a feed's new title and a feed's first entry
+leave the text as it was, even in a feed unfolded afterwards.  Then g
+shows the new order and articles.  Point stays on its article,
+wherever that moved, and on its row of the window.  In another window
+on the Reading Room, an article that is no longer listed gives way to
+its feed's heading, on the same row."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Served Journal  1d")
+    (execute-kbd-macro (kbd "TAB"))
+    (let ((folded (elfeed-calm-test--view)))
+      (elfeed-calm-test--add-feed
+       "https://alpha.example/feed" "Weekly Notes" '(0.02) 4)
+      (elfeed-calm-test--add-feed
+       "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss"
+       "Served Journal" '(0.5) 3)
+      (elfeed-calm-test--add-feed
+       "https://dormant.example/feed" "Dormant Daybook" nil)
+      (elfeed-calm-test--add-feed
+       "https://quiet.example/feed" "Quiet Quarterly" '(5))
+      (should (equal (elfeed-calm-test--view) folded)))
+    (execute-kbd-macro (kbd "TAB"))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+    (let ((other (split-window)))
+      (with-selected-window other
+        (set-window-start other (progn (elfeed-calm-test--goto
+                                        "  Weekly Notes post 3")
+                                       (point))))
+      (set-window-start nil (progn (elfeed-calm-test--goto "▾ Weekly Notes  3d")
+                                   (point)))
+      (elfeed-calm-test--goto "  Weekly Notes post 1")
+      (execute-kbd-macro (kbd "g"))
+      (should (equal (elfeed-calm-test--view) "Reading Room
+
+▾ Weekly Notes  28m
+  Weekly Notes post 4
+  Weekly Notes post 1
+  Weekly Notes post 2
+
+▾ Prolific Daily  3h
+  Prolific Daily post 1
+  Prolific Daily post 2
+  Prolific Daily post 3
+
+▾ Served Journal  12h
+  Served Journal post 3
+  Served Journal post 1
+  Served Journal post 2
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+▾ Quiet Quarterly  5d
+  Quiet Quarterly post 1
+
+▾ Served Blog  30d
+  Served Blog post 1
+  Served Blog post 2
+
+▾ Dormant Daybook  1y
+  Dormant Diary post 1
+  Dormant Diary post 2
+  Dormant Diary post 3
+
+  https://silent.example/feed
+"))
+      (should (equal (buffer-substring-no-properties (window-start) (point))
+                     "  Weekly Notes post 4\n"))
+      (with-selected-window other
+        (should (equal (elfeed-calm-test--line) "▾ Weekly Notes  28m"))
+        (should (= (window-start) (point)))))))
+
+(ert-deftest elfeed-calm-test-read-status-from-elsewhere ()
+  "Read status changed outside the Reading Room shows at once, in place.
+Marking an article read and unread with r and u in the Elfeed search
+buffer dims and undims it in every Reading Room, as does a sync that
+changes tags without running Elfeed's tag hooks and then adds entries,
+the way elfeed-protocol does.  Adding or removing another tag with +
+or - leaves it as it is.  Neither point nor the window moves."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (rename-buffer "old Reading Room")
+    (let ((old (current-buffer)))
+      (unwind-protect
+          (progn
+            (call-interactively #'elfeed-calm)
+            (set-window-start nil (progn (elfeed-calm-test--goto
+                                          "▾ Served Journal  1d")
+                                         (point)))
+            (elfeed-calm-test--goto "  Served Journal post 2")
+            (let ((pos (point))
+                  (start (window-start))
+                  (search (split-window)))
+              (with-selected-window search
+                (call-interactively #'elfeed-search)
+                (re-search-forward "Served Journal post 1")
+                (execute-kbd-macro (kbd "r p + star RET")))
+              (dolist (buffer (list old (current-buffer)))
+                (should (equal (elfeed-calm-test--dimmed buffer)
+                               '("Prolific Daily post 1"
+                                 "Served Journal post 1"))))
+              (with-selected-window search
+                (goto-char (point-min))
+                (re-search-forward "Served Journal post 1")
+                (execute-kbd-macro (kbd "u p - star RET")))
+              (dolist (buffer (list old (current-buffer)))
+                (should (equal (elfeed-calm-test--dimmed buffer)
+                               '("Prolific Daily post 1"))))
+              ;; Before Elfeed 4, `elfeed-untag-1' changed the tags
+              ;; without running the tag hooks.
+              (let ((entry (elfeed-calm-test--entry
+                            "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss"
+                            2)))
+                (setf (elfeed-entry-tags entry)
+                      (remq 'unread (elfeed-entry-tags entry))))
+              (elfeed-calm-test--add-feed
+               "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss"
+               "Served Journal" '(0.5) 3)
+              (dolist (buffer (list old (current-buffer)))
+                (should (equal (elfeed-calm-test--dimmed buffer)
+                               '("Prolific Daily post 1"
+                                 "Served Journal post 2"))))
+              (should (= (point) pos))
+              (should (= (window-start) start))))
+        (kill-buffer old)))))
+
+(ert-deftest elfeed-calm-test-refresh-finds-feeds ()
+  "After g, point on a heading stays on that feed's heading.
+It does so even below a heading of another feed that reads the same.
+On a blank line it stays above the heading that followed it, on the
+title line and at the end of the buffer it stays there, and on a feed
+no longer subscribed it goes to the first line.  Reopening the Reading
+Room with \\[elfeed-calm] does what g does, keeping point on its article,
+and so does a redraw from Lisp while no window shows the Reading Room."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  https://beta.example/feed/post-2")
+    (forward-line -2)
+    (elfeed-calm-test--add-feed
+     "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom"
+     "Served Blog" '(0.5) 3)
+    (execute-kbd-macro (kbd "g"))
+    (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                   "https://beta.example/feed"))
+    (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+    (forward-line -1)
+    (elfeed-calm-test--add-feed
+     "https://dormant.example/feed" "Dormant Diary" '(0.1) 4)
+    (execute-kbd-macro (kbd "g"))
+    (should (= (line-number-at-pos) 2))
+    (goto-char (point-min))
+    (execute-kbd-macro (kbd "g"))
+    (should (bobp))
+    (execute-kbd-macro (kbd "M-> g"))
+    (should (eobp))
+    (elfeed-calm-test--goto "  Dormant Diary post 2")
+    (setq elfeed-feeds (remove '("https://dormant.example/feed" :no-update t)
+                               elfeed-feeds))
+    (execute-kbd-macro (kbd "g"))
+    (should (bobp))
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (execute-kbd-macro (kbd "C-x b *Messages* RET"))
+    (elfeed-calm-test--add-feed
+     "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss"
+     "Served Journal" '(0.01) 3)
+    (call-interactively #'elfeed-calm)
+    (should (equal (buffer-substring-no-properties (point-min) (point))
+                   "Reading Room
+
+▾ Served Journal  14m
+  Served Journal post 3
+  Served Journal post 1
+"))
+    (execute-kbd-macro (kbd "C-x b *Messages* RET"))
+    (elfeed-calm-test--add-feed
+     "https://quiet.example/feed" "Quiet Quarterly" '(0.001))
+    (with-current-buffer "*elfeed-calm*"
+      (revert-buffer)
+      (should (equal (elfeed-calm-test--line) "  Served Journal post 2")))))
+
+(ert-deftest elfeed-calm-test-article-outlives-refresh ()
+  "An article whose line a refresh dropped goes on from its feed heading.
+Quitting it puts point on that heading, and its p goes on from there."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((window (selected-window)))
+      (elfeed-calm-test--goto "  Served Journal post 2")
+      (let ((elfeed-calm-articles-per-feed 1))
+        (execute-kbd-macro (kbd "SPC g")))
+      (should (equal (elfeed-calm-test--view) "Reading Room
+
+▾ Prolific Daily  3h
+  Prolific Daily post 1
+
+▾ Served Journal  1d
+  Served Journal post 1
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+
+▾ Served Blog  30d
+  Served Blog post 1
+
+▾ Dormant Diary  1y
+  Dormant Diary post 1
+
+  https://quiet.example/feed
+
+  https://silent.example/feed
+"))
+      (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+      (execute-kbd-macro (kbd "C-x o q"))
+      (should (eq (selected-window) window))
+      (should (equal (elfeed-calm-test--line) "▾ Served Journal  1d"))
+      (execute-kbd-macro (kbd "g"))
+      (elfeed-calm-test--goto "  Served Journal post 2")
+      (let ((elfeed-calm-articles-per-feed 1))
+        (execute-kbd-macro (kbd "SPC g")))
+      (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+      (execute-kbd-macro (kbd "C-x o p"))
+      (should (string-prefix-p "Title: Prolific Daily post 1\n" (buffer-string)))
+      (should (equal (elfeed-calm-test--room-line) "  Prolific Daily post 1")))))
+
 (ert-deftest elfeed-calm-test-evil-normal-state-keys ()
   "With `evil-mode', the Reading Room's normal state has its own keys.
 g j and g k move by article, ] ] and [ [ by feed, and J jumps to a
 feed, while j and k still move by line.  TAB folds a feed, as does
 S-TAB all feeds.  g O previews an article, RET opens it, g o and g x
 browse it and u toggles it unread; SPC is left to evil.  g r redraws,
-and q, Z Z and Z Q quit."
+keeping point on its article, and q, Z Z and Z Q quit."
   (elfeed-calm-test-with-fixture
     (unwind-protect
         (let* ((urls nil)
@@ -899,12 +1091,11 @@ and q, Z Z and Z Q quit."
                                 "https://dormant.example/feed/post-2")))
           (should (equal (elfeed-calm-test--dimmed)
                          '("Dormant Diary post 2" "Dormant Diary post 3")))
-          (elfeed-untag (elfeed-calm-test--entry "https://alpha.example/feed" 1)
-                        'unread)
+          (elfeed-calm-test--goto "  Dormant Diary post 2")
+          (elfeed-calm-test--add-feed
+           "https://dormant.example/feed" "Dormant Diary" '(0.01) 4)
           (execute-kbd-macro (kbd "g r"))
-          (should (equal (elfeed-calm-test--dimmed)
-                         '("Weekly Notes post 1" "Dormant Diary post 2"
-                           "Dormant Diary post 3")))
+          (should (equal (elfeed-calm-test--line) "  Dormant Diary post 2"))
           (let* ((window (selected-window))
                  (room (current-buffer))
                  (entry (elfeed-calm-test--goto "  Served Journal post 1"))

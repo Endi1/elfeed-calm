@@ -44,7 +44,7 @@ Build v0.1 first and use it with real subscriptions before expanding scope. In p
 - [X] 03. Give headings, relative dates and read articles customizable, theme-friendly faces. Right-align the latest publication age when space permits. Dim read articles in place. No unread counters in the buffer, header or mode line.
 - [X] 04. Implement keyboard navigation, feed completion, opening, previewing and browser actions. Opening marks an entry read; previewing does not. Article next/previous follows the originating view's visible article order. Returning restores the source window and point.
 - [X] 05. Fold individual feeds or all feeds. Keep fold state per buffer. Article navigation skips folded entries. Done ahead of item 06: folds are kept by feed ID across a redraw of the same buffer.
-- [ ] 06. Keep the browsing order stable while updates arrive. Refresh read status in place; defer reordering until explicit refresh or reopening. Preserve folds, point and window position by identity across refreshes. If an entry falls out of the latest N, fall back to its feed heading.
+- [X] 06. Keep the browsing order stable while updates arrive. Refresh read status in place; defer reordering until explicit refresh or reopening. Preserve folds, point and window position by identity across refreshes. If an entry falls out of the latest N, fall back to its feed heading. An open Reading Room defers everything but read status, new articles and feed titles included, not only the order.
 - [ ] 07. Open a feed's complete locally stored archive from its heading. Group entries by month, newest first, load large histories incrementally, support feed-local search and return to the same spot in the Reading Room.
 
 *** Proposed bindings

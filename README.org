@@ -71,7 +71,7 @@ it.
 | =u=       | =u=                   | Toggle the article's =unread= tag                          |
 | =TAB=     | =TAB=                 | Fold or unfold the current feed                            |
 | =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
-| =g=       | =g r=                 | Redraw from the database                                   |
+| =g=       | =g r=                 | Redraw from the database, keeping your place               |
 | =q=       | =q=, =Z Z=, =Z Q=     | Quit                                                       |
 
 With [[https://github.com/emacs-evil/evil][evil]], the second column applies in normal state, which
@@ -85,6 +85,42 @@ told apart by their feed ID, usually its URL.  With a prefix argument,
 =elfeed-confirm-browse-url= says so, as in Elfeed's search buffer.
 Whenever these keys change whether an article is read, its line is
 dimmed or undimmed in place; the feeds are not reordered.
+
+** Updates and refreshing
+
+The Reading Room stays as it was drawn while the database changes, so
+nothing moves while you read.  A fetch started from the Elfeed search
+buffer or a timer, a feed's new title or a feed's first entry changes
+nothing in an open Reading Room: its feeds, their order, their headings
+and their articles stay, even in a feed you unfold afterwards.
+
+Only read status follows along.  An article marked read or unread
+anywhere is dimmed or undimmed in place in every Reading Room buffer,
+with point and the window left alone: from the Reading Room or an
+article opened from it, with =r= and =u= in the Elfeed search buffer,
+with =elfeed-tag= and =elfeed-untag= from Lisp, or by a sync that
+changes tags and then adds entries, as [[https://github.com/fasheng/elfeed-protocol][elfeed-protocol]] does.  A
+folded feed shows its articles' read status when unfolded.
+
+New articles and the new order of feeds appear when you ask for them,
+with =g= (=g r= in evil's normal state) or by running =M-x elfeed-calm=
+again, which do the same.  The view is then rebuilt from the database.
+Folds stay with their feeds, and every window showing the Reading
+Room, like the buffer itself when no window shows it, keeps its place
+by what it shows, not by position:
+
+- on an article, point stays on that article wherever it moved, or
+  goes to its feed's heading if the article is no longer among the
+  feed's latest;
+- on a heading, point stays on that feed's heading;
+- on a blank line, point stays on the blank line above the heading
+  that followed it;
+- at the end of the buffer, point stays at the end;
+- on the title line, or on a feed no longer subscribed, point goes to
+  the first line.
+
+The line point ends on keeps its row in the window.  A new Reading Room
+buffer starts at the top with every feed unfolded.
 
 ** Folding
 
@@ -116,12 +152,12 @@ article) walk the Reading Room's articles in the order shown there,
 across feeds, skipping folded ones, instead of the search buffer's.
 Each article reached this way is marked read, and the Reading Room's
 point follows it.  Past the first or last article they stay put and
-say so.  If the article's own feed has been folded since, they go on
-from that feed's heading.  Quitting the article (=q=) selects the
-window it was opened from, shows the Reading Room there and puts point
-on the line of the article shown last, or on its feed's heading if the
-feed is folded; without moving to another article, point is exactly
-where it was.
+say so.  If the article's own feed has been folded since, or a
+refresh no longer lists the article, they go on from its feed's
+heading.  Quitting the article (=q=) selects the window it was opened
+from, shows the Reading Room there and puts point on the line of the
+article shown last, or in those cases on its feed's heading; without
+moving to another article, point is exactly where it was.
 Marking the article unread there (=u=) undims its line too.
 
 The Reading Room takes over Elfeed's commands, not keys:
