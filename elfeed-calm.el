@@ -17,6 +17,10 @@
 ;; The Reading Room reads the local database only.  It never fetches,
 ;; and it ignores the filter and result limit of the Elfeed search
 ;; buffer.
+;;
+;; Subscriptions are the feeds in `elfeed-feeds'.  An elfeed-protocol
+;; account in that list (Fever, ownCloud News and so on) stands for the
+;; feeds it has delivered entries for, whose IDs are ACCOUNT::FEED-URL.
 
 ;;; Code:
 
@@ -33,23 +37,35 @@ publication time of the feed's newest entry, or nil without entries."
 (defun elfeed-calm-groups ()
   "Return a group for every subscribed feed, in Reading Room order.
 Feeds with entries come first, the newest latest entry first; feeds
-without entries follow.  Ties are broken by feed ID."
-  (let ((latest (make-hash-table :test #'equal)))
-    (dolist (id (elfeed-feed-list t))
-      (puthash id nil latest))
-    (let ((remaining (hash-table-count latest)))
-      ;; Visit newest first, so the first entry seen per feed is its
-      ;; newest.  Stop once every subscribed feed has been seen.
-      (elfeed-db-visit (entry)
-        (when (zerop remaining)
-          (elfeed-db-return))
-        ;; nil means subscribed and not seen yet.
-        (unless (gethash (elfeed-entry-feed-id entry) latest :unsubscribed)
-          (puthash (elfeed-entry-feed-id entry) (elfeed-entry-date entry) latest)
-          (cl-decf remaining))))
+without entries follow.  Ties are broken by feed ID.
+
+A URL in `elfeed-feeds' with a scheme like fever+https is an
+elfeed-protocol account, not a feed.  Its feeds are those with stored
+entries whose feed ID is ACCOUNT::FEED-URL."
+  ;; LATEST maps a feed ID to the date of its newest entry, to nil while
+  ;; a subscribed feed has no entry yet, or to `other' when the entries
+  ;; belong to no subscription.
+  (let ((latest (make-hash-table :test #'equal))
+        accounts)
+    (dolist (url (elfeed-feed-list t))
+      (if (string-match-p "\\`[^:+]+\\+[^:+]+:" url)
+          (push url accounts)
+        (puthash url nil latest)))
+    ;; Visit newest first, so the first entry seen per feed is its newest.
+    (elfeed-db-visit (entry)
+      (let ((id (elfeed-entry-feed-id entry)))
+        (pcase (gethash id latest 'unseen)
+          ('nil (puthash id (elfeed-entry-date entry) latest))
+          ('unseen
+           (puthash id
+                    (if (member (car (split-string id "::")) accounts)
+                        (elfeed-entry-date entry)
+                      'other)
+                    latest)))))
     (let ((groups
            (cl-loop for id being the hash-keys of latest using (hash-values date)
                     for feed = (elfeed-db-get-feed id)
+                    unless (eq date 'other)
                     collect (elfeed-calm-group-create
                              :feed-id id
                              :title (or (elfeed-meta feed :title)

@@ -58,8 +58,11 @@ The fixture subscribes to:
   date, listed with the higher feed ID first;
 - \"Dormant Diary\", whose newest entry is over a year old, marked
   :no-update since nobody fetches a dead blog;
-- two feeds without entries or titles, listed with the higher ID first.
-The database also holds \"Former Favourite\", recent but unsubscribed.
+- two feeds without entries or titles, listed with the higher ID first;
+- an elfeed-protocol Fever account that has delivered \"Served Blog\" and
+  \"Served Journal\", stored the way elfeed-protocol stores them.
+The database also holds \"Former Favourite\", recent but unsubscribed,
+and \"Former Served\", recent but from an account no longer subscribed.
 
 Fetching signals an error, and BODY's Elfeed buffers are killed before
 the database directory is deleted."
@@ -74,6 +77,9 @@ the database directory is deleted."
           (elfeed-new-entry-hook nil)
           (elfeed-db-update-hook nil)
           (elfeed-feeds '("https://beta.example/feed"
+                          ("fever+https://reader@fever.example/api/fever.php"
+                           :api-url "https://fever.example/api/fever.php"
+                           :password "secret")
                           "https://prolific.example/feed"
                           "https://silent.example/feed"
                           ("https://dormant.example/feed" :no-update t)
@@ -95,6 +101,15 @@ the database directory is deleted."
             "https://dormant.example/feed" "Dormant Diary" '(400 430 460))
            (elfeed-calm-test--add-feed
             "https://gone.example/feed" "Former Favourite" '(0.08 1 2))
+           (elfeed-calm-test--add-feed
+            "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss"
+            "Served Journal" '(1 2))
+           (elfeed-calm-test--add-feed
+            "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom"
+            "Served Blog" '(30 60))
+           (elfeed-calm-test--add-feed
+            "fever+https://old@gone.example/api/fever.php::https://blog.example/atom"
+            "Former Served" '(0.5))
            ,@body)
        (dolist (name '("*elfeed-calm*" "*elfeed-search*"))
          (when (get-buffer name)
@@ -103,8 +118,12 @@ the database directory is deleted."
 
 (defconst elfeed-calm-test--fixture-headings
   '(("Prolific Daily" . "https://prolific.example/feed")
+    ("Served Journal"
+     . "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss")
     ("Weekly Notes" . "https://alpha.example/feed")
     ("Weekly Notes" . "https://beta.example/feed")
+    ("Served Blog"
+     . "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom")
     ("Dormant Diary" . "https://dormant.example/feed")
     ("https://quiet.example/feed" . "https://quiet.example/feed")
     ("https://silent.example/feed" . "https://silent.example/feed"))
@@ -122,7 +141,9 @@ the database directory is deleted."
              do (forward-line))))
 
 (ert-deftest elfeed-calm-test-lists-subscriptions-by-recency ()
-  "Headings follow the newest entry per subscribed feed, ties by feed ID."
+  "Headings follow the newest entry per subscribed feed, ties by feed ID.
+The feeds of an elfeed-protocol account are listed like any other feed,
+and the account itself is not."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (should (equal (buffer-name) "*elfeed-calm*"))
@@ -133,7 +154,7 @@ the database directory is deleted."
                    "Reading Room"))
     (should (equal (elfeed-calm-test--headings)
                    elfeed-calm-test--fixture-headings))
-    (should-not (string-search "Former Favourite" (buffer-string)))))
+    (should-not (string-match-p "Former\\|fever\\+" (buffer-string)))))
 
 (ert-deftest elfeed-calm-test-g-redraws-from-database ()
   "Pressing g picks up entries stored since the Reading Room was opened."
