@@ -62,6 +62,8 @@ Build v0.1 first and use it with real subscriptions before expanding scope. In p
 | =/=             | Open standard Elfeed search                        |
 | =q=             | Return to previous view or quit                   |
 
+Deviation: evil's normal state shadows these keys, so the package also binds evil-style keys there, following evil-collection's conventions and leaving =j=, =k= and =SPC= to evil: =g j= / =g k= for articles, =] ]= / =[ [= for feeds, =J= to jump, =RET= to open, =g O= to preview, =g o= / =g x= for the browser, =u= for unread, =g r= to refresh and =q= / =Z Z= / =Z Q= to quit. Evil stays optional for the package but is required by the test suite. Each later item that adds a key (folding, fetching, search) must add and test its evil equivalent too.
+
 *** Release check
 
 Use a prolific feed, a feed last updated over a year ago, two feeds with identical titles and an unsubscribed feed still in the database. Open with a restrictive Elfeed search filter active. Verify grouping, limits and archive access. Read and preview articles across feed boundaries, fold a feed, fetch updates and refresh. Check that nothing jumps unexpectedly, read articles stay visible, and ordinary Elfeed search still works independently. Try a narrow window and an empty subscription list.

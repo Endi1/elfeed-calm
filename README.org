@@ -59,17 +59,21 @@ it.
 
 ** Keys
 
-| Key       | Action                                                     |
-|-----------+------------------------------------------------------------|
-| =n= / =p= | Next / previous article, across feeds                      |
-| =N= / =P= | Next / previous feed heading                               |
-| =j=       | Jump to a feed's heading, chosen with completion           |
-| =RET=     | Open the article in Elfeed's article view and mark it read |
-| =SPC=     | Preview the article in another window, leaving it unread   |
-| =b=       | Open the article's link with =browse-url= and mark it read |
-| =u=       | Toggle the article's =unread= tag                          |
-| =g=       | Redraw from the database                                   |
-| =q=       | Quit                                                       |
+| Key       | Evil normal state     | Action                                                     |
+|-----------+-----------------------+------------------------------------------------------------|
+| =n= / =p= | =g j= / =g k=         | Next / previous article, across feeds                      |
+| =N= / =P= | =] ]= / =[ [=         | Next / previous feed heading                               |
+| =j=       | =J=                   | Jump to a feed's heading, chosen with completion           |
+| =RET=     | =RET=                 | Open the article in Elfeed's article view and mark it read |
+| =SPC=     | =g O=                 | Preview the article in another window, leaving it unread   |
+| =b=       | =g o=, =g x=          | Open the article's link with =browse-url= and mark it read |
+| =u=       | =u=                   | Toggle the article's =unread= tag                          |
+| =g=       | =g r=                 | Redraw from the database                                   |
+| =q=       | =q=, =Z Z=, =Z Q=     | Quit                                                       |
+
+With [[https://github.com/emacs-evil/evil][evil]], the second column applies in normal state, which
+shadows the first.  It follows evil-collection's conventions and leaves
+=j=, =k=, =SPC= and evil's other keys to evil.
 
 =n= and =p= skip headings and blank lines, and say so when there is no
 further article.  In =j=, feeds sharing a title are told apart by
@@ -122,12 +126,15 @@ make check   # byte-compile with warnings as errors, then run the tests
 make test    # run the tests only
 #+end_src
 
-By default Elfeed and compat are taken from =~/.emacs.d/elpa=.  Override
-the locations, or the Emacs binary, on the command line:
+The tests of the evil keys need evil, which the package itself does
+not; without it on the load path the suite fails to load instead of
+skipping them.  By default Elfeed, compat and evil are taken from
+=~/.emacs.d/elpa=.  Override the locations, or the Emacs binary, on the
+command line:
 
 #+begin_src sh
-make check EMACS=/path/to/emacs ELFEED_DIR=/path/to/elfeed COMPAT_DIR=/path/to/compat
+make check EMACS=/path/to/emacs ELFEED_DIR=/path/to/elfeed COMPAT_DIR=/path/to/compat EVIL_DIR=/path/to/evil
 #+end_src
 
 Tested with GNU Emacs 30.2, Elfeed 4.2.1 (commit f69b4da) and Elfeed
-20261114.2045 (commit d76d436), and compat 31.1.0.0.
+20261114.2045 (commit d76d436), compat 31.1.0.0 and evil 20261116.845.

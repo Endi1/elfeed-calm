@@ -20,9 +20,11 @@
 ;; Move between articles with n and p, between feeds with N and P, or
 ;; jump to a feed with j.  RET opens an article in Elfeed's article
 ;; view and marks it read, SPC previews it without marking it, b opens
-;; its link in a browser and u toggles its unread tag.  In an article
-;; opened from the Reading Room, Elfeed's next and previous commands
-;; follow the Reading Room, and quitting returns to it.
+;; its link in a browser and u toggles its unread tag.  In evil's
+;; normal state the keys follow evil-collection's conventions instead.
+;; In an article opened from the Reading Room, Elfeed's next and
+;; previous commands follow the Reading Room, and quitting returns to
+;; it.
 ;;
 ;; The Reading Room reads the local database only.  It never fetches,
 ;; and it ignores the filter and result limit of the Elfeed search
@@ -190,6 +192,28 @@ heading's age moves to the next screen line whole.
 \\{elfeed-calm-mode-map}"
   (setq-local revert-buffer-function #'elfeed-calm--redraw)
   (setq-local word-wrap t))
+
+(declare-function evil-define-key* "evil-core")
+
+;; In evil's normal state, which shadows the keys above, the Reading
+;; Room follows evil-collection's conventions, leaving j, k and SPC to
+;; evil.
+(with-eval-after-load 'evil
+  (evil-define-key* 'normal elfeed-calm-mode-map
+    "gj" #'elfeed-calm-next-article
+    "gk" #'elfeed-calm-previous-article
+    "]]" #'elfeed-calm-next-feed
+    "[[" #'elfeed-calm-previous-feed
+    "J" #'elfeed-calm-jump-to-feed
+    (kbd "RET") #'elfeed-calm-open
+    "gO" #'elfeed-calm-preview
+    "go" #'elfeed-calm-browse-url
+    "gx" #'elfeed-calm-browse-url
+    "u" #'elfeed-calm-toggle-unread
+    "gr" #'revert-buffer
+    "q" #'quit-window
+    "ZZ" #'quit-window
+    "ZQ" #'quit-window))
 
 (defun elfeed-calm--find (property value)
   "Return the start of the first text with PROPERTY `equal' to VALUE, or nil."

@@ -12,6 +12,7 @@
 (require 'elfeed)
 (require 'elfeed-search)
 (require 'elfeed-calm)
+(require 'evil)
 
 (defvar elfeed-calm-test--now nil
   "The fixture's current time, fixed so that entry dates can tie.
@@ -636,6 +637,73 @@ point on the line of the article shown last."
       (execute-kbd-macro (kbd "q"))
       (should (equal (buffer-name) "*elfeed-search*"))
       (should (equal (elfeed-calm-test--room-line) "  Served Journal post 1")))))
+
+(ert-deftest elfeed-calm-test-evil-normal-state-keys ()
+  "With `evil-mode', the Reading Room's normal state has its own keys.
+g j and g k move by article, ] ] and [ [ by feed, and J jumps to a
+feed, while j and k still move by line.  g O previews an article, RET
+opens it, g o and g x browse it and u toggles it unread; SPC is left
+to evil.  g r redraws, and q, Z Z and Z Q quit."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (let* ((urls nil)
+               (browse-url-browser-function (lambda (url &rest _) (push url urls))))
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (should (eq evil-state 'normal))
+          (execute-kbd-macro (kbd "g j g j"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
+          (execute-kbd-macro (kbd "] ]"))
+          (should (equal (elfeed-calm-test--line) "Served Journal  1d"))
+          (execute-kbd-macro (kbd "k"))
+          (should (equal (elfeed-calm-test--line) ""))
+          (execute-kbd-macro (kbd "j"))
+          (should (equal (elfeed-calm-test--line) "Served Journal  1d"))
+          (execute-kbd-macro (kbd "g k"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 3"))
+          (execute-kbd-macro (kbd "[ ["))
+          (should (equal (elfeed-calm-test--line) "Prolific Daily  3h"))
+          (execute-kbd-macro (kbd "J Dorm TAB RET"))
+          (should (equal (elfeed-calm-test--line) "Dormant Diary  1y"))
+          (elfeed-calm-test--goto "  Prolific Daily post 1")
+          (execute-kbd-macro (kbd "u"))
+          (should-not (elfeed-calm-test--dimmed))
+          (elfeed-calm-test--goto "  Dormant Diary post 2")
+          (execute-kbd-macro (kbd "g o"))
+          (elfeed-calm-test--goto "  Dormant Diary post 3")
+          (execute-kbd-macro (kbd "g x"))
+          (should (equal urls '("https://dormant.example/feed/post-3"
+                                "https://dormant.example/feed/post-2")))
+          (should (equal (elfeed-calm-test--dimmed)
+                         '("Dormant Diary post 2" "Dormant Diary post 3")))
+          (elfeed-untag (elfeed-calm-test--entry "https://alpha.example/feed" 1)
+                        'unread)
+          (execute-kbd-macro (kbd "g r"))
+          (should (equal (elfeed-calm-test--dimmed)
+                         '("Weekly Notes post 1" "Dormant Diary post 2"
+                           "Dormant Diary post 3")))
+          (let* ((window (selected-window))
+                 (room (current-buffer))
+                 (entry (elfeed-calm-test--goto "  Served Journal post 1"))
+                 (pos (point)))
+            (execute-kbd-macro (kbd "SPC"))
+            (should (= (point) (1+ pos)))
+            (should-not (get-buffer "*elfeed-entry*"))
+            (execute-kbd-macro (kbd "g O"))
+            (should (eq (selected-window) window))
+            (should (eq (buffer-local-value 'elfeed-show-entry
+                                            (get-buffer "*elfeed-entry*"))
+                        entry))
+            (should (elfeed-tagged-p 'unread entry))
+            (execute-kbd-macro (kbd "RET"))
+            (should (eq (window-buffer window) (get-buffer "*elfeed-entry*")))
+            (should-not (elfeed-tagged-p 'unread entry))
+            (dolist (key '("q" "Z Z" "Z Q"))
+              (switch-to-buffer room)
+              (execute-kbd-macro (kbd key))
+              (should (window-live-p window))
+              (should-not (eq (window-buffer window) room)))))
+      (evil-mode -1))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here
