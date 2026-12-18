@@ -1,0 +1,52 @@
+#+title: elfeed-calm
+
+An alternative frontend for [[https://github.com/emacs-elfeed/elfeed][Elfeed]] that groups articles by feed, so
+that opening Elfeed after a few weeks away feels like browsing a
+bookshelf rather than clearing an inbox.  See =PLAN.org= for the
+roadmap.
+
+* Installation
+
+Requires Emacs 29.1 or later and Elfeed 4.2.1 or later.  Put
+this checkout on your =load-path=:
+
+#+begin_src emacs-lisp
+(use-package elfeed-calm
+  :load-path "/path/to/elfeed-calm"
+  :commands elfeed-calm)
+#+end_src
+
+Loading the package changes no Elfeed setting.  To make =M-x elfeed=
+open the Reading Room, opt in yourself:
+
+#+begin_src emacs-lisp
+(setq elfeed-entry-point #'elfeed-calm)
+#+end_src
+
+* Use
+
+=M-x elfeed-calm= opens the Reading Room: one heading per feed in
+=elfeed-feeds=, most recently published first.  Feeds without stored
+entries come last.  The view reads the local database only.  It never
+fetches, and the filter of the Elfeed search buffer does not apply to
+it.  Press =g= to redraw it from the database and =q= to quit.
+
+* Tests
+
+The end-to-end suite runs in batch mode against a temporary database,
+never against your own Elfeed data.  From the repository root:
+
+#+begin_src sh
+make check   # byte-compile with warnings as errors, then run the tests
+make test    # run the tests only
+#+end_src
+
+By default Elfeed and compat are taken from =~/.emacs.d/elpa=.  Override
+the locations, or the Emacs binary, on the command line:
+
+#+begin_src sh
+make check EMACS=/path/to/emacs ELFEED_DIR=/path/to/elfeed COMPAT_DIR=/path/to/compat
+#+end_src
+
+Tested with GNU Emacs 30.2, Elfeed 4.2.1 (commit f69b4da) and Elfeed
+20261114.2045 (commit d76d436), and compat 31.1.0.0.
