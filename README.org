@@ -33,6 +33,26 @@ article without a title shows its link.  The user option
 =elfeed-calm-articles-per-feed= sets how many articles each feed shows;
 it defaults to 3.
 
+Each heading shows how long ago the feed last published, in whole
+minutes, hours, days or years (=14m=, =3h=, =30d=, =1y=), aligned to
+the right edge of the window; a feed without stored entries shows no
+age.  The alignment follows the window as it is resized.  In a window
+too narrow for both, the age follows the title after a space, wrapped
+onto the next screen line if need be, since long lines wrap at word
+boundaries.  Read articles keep their place in the list and are shown
+dimmed.  The view shows no unread counts, neither in the buffer nor in
+the header or mode line.
+
+The faces inherit standard faces, so they follow your theme.
+Customize them with =M-x customize-group RET elfeed-calm=:
+
+| Face                       | Used for                    | Inherits                        |
+|----------------------------+-----------------------------+---------------------------------|
+| =elfeed-calm-title=        | the "Reading Room" title    | =bold=, at 1.2 times the height |
+| =elfeed-calm-feed-heading= | feed titles                 | =bold=                          |
+| =elfeed-calm-age=          | the age on a feed's heading | =shadow=                        |
+| =elfeed-calm-read-article= | titles of read articles     | =shadow=                        |
+
 The view reads the local database only.  It never fetches, and neither
 the filter nor the result limit of the Elfeed search buffer applies to
 it.  Press =g= to redraw it from the database and =q= to quit.

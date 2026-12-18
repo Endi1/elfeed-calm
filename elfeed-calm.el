@@ -13,7 +13,9 @@
 ;; Room: one heading per subscribed feed, the most recently published
 ;; feed first, each followed by the feed's latest articles, so that
 ;; every writer gets the same space regardless of how often they
-;; publish.
+;; publish.  Each heading shows how long ago the feed last published,
+;; and read articles stay in place, dimmed.  The view counts no unread
+;; articles.
 ;;
 ;; The Reading Room reads the local database only.  It never fetches,
 ;; and it ignores the filter and result limit of the Elfeed search
@@ -35,6 +37,18 @@
 (defcustom elfeed-calm-articles-per-feed 3
   "Number of a feed's newest articles listed under its heading."
   :type 'natnum)
+
+(defface elfeed-calm-title '((t :inherit bold :height 1.2))
+  "Face for the Reading Room title line.")
+
+(defface elfeed-calm-feed-heading '((t :inherit bold))
+  "Face for a feed's title on its Reading Room heading.")
+
+(defface elfeed-calm-age '((t :inherit shadow))
+  "Face for how long ago a feed last published, on its heading.")
+
+(defface elfeed-calm-read-article '((t :inherit shadow))
+  "Face for the title of a read article in the Reading Room.")
 
 (cl-defstruct (elfeed-calm-group (:constructor elfeed-calm-group-create)
                                  (:copier nil))
@@ -93,26 +107,48 @@ entries whose feed ID is ACCOUNT::FEED-URL."
                                   (elfeed-calm-group-feed-id b))
                        (> (funcall key a) (funcall key b))))))))
 
+(defun elfeed-calm--heading (group)
+  "Return the heading line of GROUP, its age aligned to the right edge.
+The age is how long ago the newest entry was published, in whole
+minutes, hours, days or years.  A plain space always separates title
+and age.  The stretch after it aligns the age one column short of the
+window edge, where a terminal would wrap, and shrinks to nothing when
+the window is too narrow."
+  (concat
+   (propertize (elfeed-calm-group-title group) 'face 'elfeed-calm-feed-heading)
+   (when-let* ((date (elfeed-calm-group-date group))
+               (minutes (floor (max 0 (- (float-time) date)) 60))
+               (age (cond ((< minutes 60) (format "%dm" minutes))
+                          ((< minutes (* 24 60)) (format "%dh" (/ minutes 60)))
+                          ((< minutes (* 365 24 60))
+                           (format "%dd" (/ minutes 24 60)))
+                          (t (format "%dy" (/ minutes 365 24 60))))))
+     (concat " "
+             (propertize " " 'display
+                         `(space :align-to (- right ,(1+ (length age)))))
+             (propertize age 'face 'elfeed-calm-age)))
+   "\n"))
+
 (defun elfeed-calm--redraw (&rest _)
   "Redraw the Reading Room in the current buffer from the database."
   (let ((inhibit-read-only t)
         (groups (elfeed-calm-groups)))
     (erase-buffer)
-    (insert "Reading Room\n")
+    (insert (propertize "Reading Room" 'face 'elfeed-calm-title) "\n")
     (unless groups
       (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
     (dolist (group groups)
-      (insert "\n" (propertize (concat (elfeed-calm-group-title group) "\n")
+      (insert "\n" (propertize (elfeed-calm--heading group)
                                'elfeed-calm-feed-id
                                (elfeed-calm-group-feed-id group)))
       (dolist (entry (elfeed-calm-group-entries group))
         ;; Title as in the Elfeed search buffer, falling back to the link.
         (let ((title (or (elfeed-meta entry :title) (elfeed-entry-title entry))))
-          (insert (propertize (concat "  "
-                                      (if (member title '(nil ""))
-                                          (elfeed-entry-link entry)
-                                        title)
-                                      "\n")
+          (when (member title '(nil ""))
+            (setq title (elfeed-entry-link entry)))
+          (unless (memq 'unread (elfeed-entry-tags entry))
+            (setq title (propertize title 'face 'elfeed-calm-read-article)))
+          (insert (propertize (concat "  " title "\n")
                               'elfeed-calm-entry-id (elfeed-entry-id entry))))))
     (goto-char (point-min))))
 
@@ -120,8 +156,12 @@ entries whose feed ID is ACCOUNT::FEED-URL."
   "Major mode for the Elfeed Reading Room.
 Each heading line carries its feed ID in the `elfeed-calm-feed-id'
 text property, and each article line its entry ID in the
-`elfeed-calm-entry-id' text property."
-  (setq-local revert-buffer-function #'elfeed-calm--redraw))
+`elfeed-calm-entry-id' text property.
+
+Long lines wrap at word boundaries, so that in a narrow window a
+heading's age moves to the next screen line whole."
+  (setq-local revert-buffer-function #'elfeed-calm--redraw)
+  (setq-local word-wrap t))
 
 ;;;###autoload
 (defun elfeed-calm ()
