@@ -27,8 +27,14 @@ open the Reading Room, opt in yourself:
 
 =M-x elfeed-calm= opens the Reading Room: one heading per feed in
 =elfeed-feeds=, most recently published first.  Feeds without stored
-entries come last.  The view reads the local database only.  It never
-fetches, and the filter of the Elfeed search buffer does not apply to
+entries come last.  Under each heading are the titles of the feed's
+newest articles, newest first, read or unread and however old.  An
+article without a title shows its link.  The user option
+=elfeed-calm-articles-per-feed= sets how many articles each feed shows;
+it defaults to 3.
+
+The view reads the local database only.  It never fetches, and neither
+the filter nor the result limit of the Elfeed search buffer applies to
 it.  Press =g= to redraw it from the database and =q= to quit.
 
 An [[https://github.com/fasheng/elfeed-protocol][elfeed-protocol]] account in =elfeed-feeds= (Fever, ownCloud News and

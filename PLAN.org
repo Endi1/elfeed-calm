@@ -40,7 +40,7 @@ Build v0.1 first and use it with real subscriptions before expanding scope. In p
 #+end_example
 
 - [X] 01. Implement =elfeed-calm-mode= derived from =special-mode=. Group by feed ID, not display title. Show current subscriptions, not every feed retained in the database. Sort by newest eligible publication, with deterministic ties.
-- [ ] 02. Show the latest N articles per feed, newest first. Default =elfeed-calm-articles-per-feed= to 3. Include read and unread entries without an age cutoff. Don't inherit the search buffer's filter or result limit.
+- [X] 02. Show the latest N articles per feed, newest first. Default =elfeed-calm-articles-per-feed= to 3. Include read and unread entries without an age cutoff. Don't inherit the search buffer's filter or result limit.
 - [ ] 03. Give headings, relative dates and read articles customizable, theme-friendly faces. Right-align the latest publication age when space permits. Dim read articles in place. No unread counters in the buffer, header or mode line.
 - [ ] 04. Implement keyboard navigation, feed completion, opening, previewing and browser actions. Opening marks an entry read; previewing does not. Article next/previous follows the originating view's visible article order. Returning restores the source window and point.
 - [ ] 05. Fold individual feeds or all feeds. Keep fold state per buffer. Article navigation skips folded entries.

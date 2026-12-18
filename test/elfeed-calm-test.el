@@ -37,9 +37,10 @@ Each element is an entry's age in days before `elfeed-calm-test--now'."
   "Run BODY against a fresh temporary Elfeed database holding the fixture.
 
 The fixture subscribes to:
-- \"Prolific Daily\", with 60 entries, the newest an hour old;
+- \"Prolific Daily\", with 60 entries, the newest an hour old and read;
 - two feeds both titled \"Weekly Notes\" whose newest entries share one
-  date, listed with the higher feed ID first;
+  date, listed with the higher feed ID first, the older entry of the
+  second one untitled;
 - \"Dormant Diary\", whose newest entry is over a year old, marked
   :no-update since nobody fetches a dead blog;
 - two feeds without entries or titles, listed with the higher ID first;
@@ -92,31 +93,63 @@ the database directory is deleted."
            (elfeed-calm-test--add-feed
             "fever+https://old@gone.example/api/fever.php::https://blog.example/atom"
             "Former Served" '(0.5))
+           (elfeed-untag (elfeed-db-get-entry
+                          '("https://prolific.example/feed"
+                            . "https://prolific.example/feed/post-1"))
+                         'unread)
+           (setf (elfeed-entry-title
+                  (elfeed-db-get-entry
+                   '("https://beta.example/feed"
+                     . "https://beta.example/feed/post-2")))
+                 nil)
            ,@body)
        (dolist (name '("*elfeed-calm*" "*elfeed-search*"))
          (when (get-buffer name)
            (kill-buffer name)))
        (delete-directory elfeed-db-directory t))))
 
-(defconst elfeed-calm-test--fixture-headings
-  '(("Prolific Daily" . "https://prolific.example/feed")
-    ("Served Journal"
-     . "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss")
-    ("Weekly Notes" . "https://alpha.example/feed")
-    ("Weekly Notes" . "https://beta.example/feed")
-    ("Served Blog"
-     . "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom")
-    ("Dormant Diary" . "https://dormant.example/feed")
-    ("https://quiet.example/feed" . "https://quiet.example/feed")
-    ("https://silent.example/feed" . "https://silent.example/feed"))
-  "Reading Room headings for the fixture, as (TEXT . FEED-ID).")
+(defconst elfeed-calm-test--fixture-view
+  "Reading Room
 
-(defun elfeed-calm-test--headings ()
-  "Return the heading lines of the current buffer as (TEXT . FEED-ID)."
+Prolific Daily
+  Prolific Daily post 1
+  Prolific Daily post 2
+  Prolific Daily post 3
+
+Served Journal
+  Served Journal post 1
+  Served Journal post 2
+
+Weekly Notes
+  Weekly Notes post 1
+  Weekly Notes post 2
+  Weekly Notes post 3
+
+Weekly Notes
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+Served Blog
+  Served Blog post 1
+  Served Blog post 2
+
+Dormant Diary
+  Dormant Diary post 1
+  Dormant Diary post 2
+  Dormant Diary post 3
+
+https://quiet.example/feed
+
+https://silent.example/feed
+"
+  "The Reading Room's text for the fixture.")
+
+(defun elfeed-calm-test--lines (property)
+  "Return the lines of the current buffer with PROPERTY as (TEXT . VALUE)."
   (save-excursion
     (goto-char (point-min))
     (cl-loop until (eobp)
-             for id = (get-text-property (point) 'elfeed-calm-feed-id)
+             for id = (get-text-property (point) property)
              when id collect (cons (buffer-substring-no-properties
                                     (pos-bol) (pos-eol))
                                    id)
@@ -125,28 +158,69 @@ the database directory is deleted."
 (ert-deftest elfeed-calm-test-lists-subscriptions-by-recency ()
   "Headings follow the newest entry per subscribed feed, ties by feed ID.
 The feeds of an elfeed-protocol account are listed like any other feed,
-and the account itself is not."
+and the account itself is not.  Under each heading are the feed's three
+newest entries, read or unread and of any age, newest first."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (should (equal (buffer-name) "*elfeed-calm*"))
     (should (eq major-mode 'elfeed-calm-mode))
     (should-error (insert "x") :type 'buffer-read-only)
-    (should (equal (buffer-substring-no-properties (point-min) (pos-eol))
-                   "Reading Room"))
-    (should (equal (elfeed-calm-test--headings)
-                   elfeed-calm-test--fixture-headings))))
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   elfeed-calm-test--fixture-view))
+    (should (equal (elfeed-calm-test--lines 'elfeed-calm-feed-id)
+                   '(("Prolific Daily" . "https://prolific.example/feed")
+                     ("Served Journal"
+                      . "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss")
+                     ("Weekly Notes" . "https://alpha.example/feed")
+                     ("Weekly Notes" . "https://beta.example/feed")
+                     ("Served Blog"
+                      . "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom")
+                     ("Dormant Diary" . "https://dormant.example/feed")
+                     ("https://quiet.example/feed" . "https://quiet.example/feed")
+                     ("https://silent.example/feed" . "https://silent.example/feed"))))
+    (should (equal (seq-take (elfeed-calm-test--lines 'elfeed-calm-entry-id) 3)
+                   '(("  Prolific Daily post 1" "https://prolific.example/feed"
+                      . "https://prolific.example/feed/post-1")
+                     ("  Prolific Daily post 2" "https://prolific.example/feed"
+                      . "https://prolific.example/feed/post-2")
+                     ("  Prolific Daily post 3" "https://prolific.example/feed"
+                      . "https://prolific.example/feed/post-3"))))))
 
 (ert-deftest elfeed-calm-test-g-redraws-from-database ()
-  "Pressing g picks up entries stored since the Reading Room was opened."
+  "Pressing g picks up new entries and `elfeed-calm-articles-per-feed'."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (elfeed-calm-test--add-feed
      "https://dormant.example/feed" "Dormant Diary" '(0))
-    (should (equal (car (elfeed-calm-test--headings))
-                   '("Prolific Daily" . "https://prolific.example/feed")))
-    (execute-kbd-macro (kbd "g"))
-    (should (equal (car (elfeed-calm-test--headings))
-                   '("Dormant Diary" . "https://dormant.example/feed")))))
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   elfeed-calm-test--fixture-view))
+    (let ((elfeed-calm-articles-per-feed 1))
+      (execute-kbd-macro (kbd "g")))
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   "Reading Room
+
+Dormant Diary
+  Dormant Diary post 1
+
+Prolific Daily
+  Prolific Daily post 1
+
+Served Journal
+  Served Journal post 1
+
+Weekly Notes
+  Weekly Notes post 1
+
+Weekly Notes
+  Weekly Notes post 1
+
+Served Blog
+  Served Blog post 1
+
+https://quiet.example/feed
+
+https://silent.example/feed
+"))))
 
 (ert-deftest elfeed-calm-test-ignores-search-filter ()
   "A restrictive filter and result limit in the search buffer change nothing."
@@ -155,8 +229,8 @@ and the account itself is not."
       (call-interactively #'elfeed-search)
       (should (= (count-lines (point-min) (point-max)) 1))
       (call-interactively #'elfeed-calm)
-      (should (equal (elfeed-calm-test--headings)
-                     elfeed-calm-test--fixture-headings)))))
+      (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                     elfeed-calm-test--fixture-view)))))
 
 (ert-deftest elfeed-calm-test-empty-subscription-list ()
   "Without subscriptions the Reading Room shows a hint and no headings."
