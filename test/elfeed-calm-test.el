@@ -52,8 +52,8 @@ The database also holds \"Former Favourite\", recent but unsubscribed,
 and \"Former Served\", recent but from an account no longer subscribed.
 
 `float-time' returns `elfeed-calm-test--now' throughout.  Fetching
-signals an error, and BODY's Elfeed buffers are killed before
-the database directory is deleted."
+signals an error.  BODY's window configuration is undone and its
+Elfeed buffers are killed before the database directory is deleted."
   (declare (indent 0) (debug t))
   `(let* ((elfeed-db nil)
           (elfeed-db-feeds nil)
@@ -114,8 +114,8 @@ the database directory is deleted."
                    '("https://beta.example/feed"
                      . "https://beta.example/feed/post-2")))
                  nil)
-           ,@body)
-       (dolist (name '("*elfeed-calm*" "*elfeed-search*"))
+           (save-window-excursion ,@body))
+       (dolist (name '("*elfeed-calm*" "*elfeed-search*" "*elfeed-entry*"))
          (when (get-buffer name)
            (kill-buffer name)))
        (delete-directory elfeed-db-directory t))))
@@ -321,6 +321,321 @@ https://silent.example/feed
       (call-interactively #'elfeed-calm)
       (should (equal (buffer-string)
                      "Reading Room\n\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n")))))
+
+;;; Keyboard use
+
+(defun elfeed-calm-test--line ()
+  "Return the text of the current line."
+  (buffer-substring-no-properties (pos-bol) (pos-eol)))
+
+(defun elfeed-calm-test--goto (text)
+  "Move point to the start of the first line reading TEXT.
+Return the entry of that line, if it is an article."
+  (goto-char (point-min))
+  (re-search-forward (concat "^" (regexp-quote text) "$"))
+  (forward-line 0)
+  (when-let* ((id (get-text-property (point) 'elfeed-calm-entry-id)))
+    (elfeed-db-get-entry id)))
+
+(defun elfeed-calm-test--entry (feed n)
+  "Return the Nth entry of the fixture feed with URL FEED."
+  (elfeed-db-get-entry (cons feed (format "%s/post-%d" feed n))))
+
+(defun elfeed-calm-test--dimmed ()
+  "Return the titles dimmed as read in the Reading Room, in buffer order."
+  (with-current-buffer "*elfeed-calm*"
+    (cl-loop for (text . face) in (elfeed-calm-test--runs 'face)
+             when (eq face 'elfeed-calm-read-article) collect text)))
+
+(defun elfeed-calm-test--room-line ()
+  "Return the text of the Reading Room's line at its point."
+  (with-current-buffer "*elfeed-calm*"
+    (elfeed-calm-test--line)))
+
+(ert-deftest elfeed-calm-test-article-navigation ()
+  "n and p move to the start of the next and previous article line.
+They skip headings and blank lines, crossing feeds.  At the last or
+first article they stay put and say so."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro (kbd "n"))
+    (should (equal (elfeed-calm-test--line) "  Prolific Daily post 1"))
+    (should (bolp))
+    (execute-kbd-macro (kbd "n n n"))
+    (should (equal (elfeed-calm-test--line) "  Served Journal post 1"))
+    (execute-kbd-macro (kbd "p"))
+    (should (equal (elfeed-calm-test--line) "  Prolific Daily post 3"))
+    (execute-kbd-macro (kbd "p p"))
+    (should (equal (should-error (execute-kbd-macro (kbd "p")))
+                   '(user-error "No previous article")))
+    (should (equal (elfeed-calm-test--line) "  Prolific Daily post 1"))
+    (should (bolp))
+    (elfeed-calm-test--goto "https://quiet.example/feed")
+    (execute-kbd-macro (kbd "p"))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary post 3"))
+    (should (equal (should-error (execute-kbd-macro (kbd "n")))
+                   '(user-error "No next article")))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary post 3"))
+    (should (bolp))))
+
+(ert-deftest elfeed-calm-test-feed-navigation ()
+  "N and P move to the next and previous feed heading.
+At the last or first heading they stay put and say so."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro (kbd "N"))
+    (should (equal (elfeed-calm-test--line) "Prolific Daily  3h"))
+    (should (bolp))
+    (elfeed-calm-test--goto "  Served Blog post 2")
+    (execute-kbd-macro (kbd "P"))
+    (should (equal (elfeed-calm-test--line) "Served Blog  30d"))
+    (execute-kbd-macro (kbd "N N N"))
+    (should (equal (elfeed-calm-test--line) "https://silent.example/feed"))
+    (should (equal (should-error (execute-kbd-macro (kbd "N")))
+                   '(user-error "No next feed")))
+    (should (equal (elfeed-calm-test--line) "https://silent.example/feed"))
+    (elfeed-calm-test--goto "Prolific Daily  3h")
+    (should (equal (should-error (execute-kbd-macro (kbd "P")))
+                   '(user-error "No previous feed")))
+    (should (equal (elfeed-calm-test--line) "Prolific Daily  3h"))))
+
+(ert-deftest elfeed-calm-test-jump-to-feed ()
+  "j moves to the heading of a feed chosen with completion.
+The two feeds titled Weekly Notes are both offered, told apart by
+their feed IDs; a unique title is offered as it is."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro (kbd "j Dorm TAB RET"))
+    (should (equal (elfeed-calm-test--line) "Dormant Diary  1y"))
+    (should (bolp))
+    (execute-kbd-macro (kbd "j Weekly TAB b TAB RET"))
+    (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                   "https://beta.example/feed"))
+    (should (bolp))
+    (execute-kbd-macro
+     (kbd "j Weekly SPC Notes SPC (https://alpha.example/feed) RET"))
+    (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                   "https://alpha.example/feed"))))
+
+(ert-deftest elfeed-calm-test-open-marks-read ()
+  "RET opens the article on point's line in Elfeed's article view.
+It marks the article read, dimmed in place in the Reading Room; u in
+the article undims it again.  On any other line RET is an error."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((window (selected-window))
+          (entry (elfeed-calm-test--goto "  Served Journal post 1")))
+      (execute-kbd-macro (kbd "RET"))
+      (should (eq (selected-window) window))
+      (should (equal (buffer-name) "*elfeed-entry*"))
+      (should (string-prefix-p "Title: Served Journal post 1\n" (buffer-string)))
+      (should-not (elfeed-tagged-p 'unread entry))
+      (should (equal (elfeed-calm-test--dimmed)
+                     '("Prolific Daily post 1" "Served Journal post 1")))
+      (execute-kbd-macro (kbd "u"))
+      (should (elfeed-tagged-p 'unread entry))
+      (should (equal (elfeed-calm-test--dimmed) '("Prolific Daily post 1"))))
+    (switch-to-buffer "*elfeed-calm*")
+    (dolist (line '("Reading Room" "" "Served Journal  1d"))
+      (elfeed-calm-test--goto line)
+      (should (equal (should-error (execute-kbd-macro (kbd "RET")))
+                     '(user-error "No article on this line")))
+      (should (equal (buffer-name) "*elfeed-calm*")))))
+
+(ert-deftest elfeed-calm-test-article-walks-reading-room ()
+  "In an article opened from the Reading Room, n and p follow its lines.
+They cross feeds in the Reading Room's order, mark each article shown
+read, dimmed at once, and move the Reading Room's point along.  Past
+either end they stay on the article and say so.  SPC and DEL go on to
+the next or previous article past the end or start of the current one."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (execute-kbd-macro (kbd "RET n"))
+    (should (eq elfeed-show-entry
+                (elfeed-calm-test--entry "https://alpha.example/feed" 1)))
+    (should (equal (elfeed-calm-test--dimmed)
+                   '("Prolific Daily post 1" "Served Journal post 2"
+                     "Weekly Notes post 1")))
+    (execute-kbd-macro (kbd "p p p"))
+    (should (string-prefix-p "Title: Prolific Daily post 3\n" (buffer-string)))
+    (should (equal (elfeed-calm-test--room-line) "  Prolific Daily post 3"))
+    (should (equal (elfeed-calm-test--dimmed)
+                   '("Prolific Daily post 1" "Prolific Daily post 3"
+                     "Served Journal post 1" "Served Journal post 2"
+                     "Weekly Notes post 1")))
+    (execute-kbd-macro (kbd "p p"))
+    (should (equal (should-error (execute-kbd-macro (kbd "p")))
+                   '(user-error "No previous article")))
+    (should (string-prefix-p "Title: Prolific Daily post 1\n" (buffer-string)))
+    (should (equal (elfeed-calm-test--room-line) "  Prolific Daily post 1"))
+    (execute-kbd-macro (kbd "SPC"))
+    (should (string-prefix-p "Title: Prolific Daily post 2\n" (buffer-string)))
+    (should (equal (elfeed-calm-test--room-line) "  Prolific Daily post 2"))
+    (execute-kbd-macro (kbd "DEL"))
+    (should (string-prefix-p "Title: Prolific Daily post 1\n" (buffer-string)))
+    (should (eobp))
+    (execute-kbd-macro (kbd "q"))
+    (elfeed-calm-test--goto "  Dormant Diary post 2")
+    (execute-kbd-macro (kbd "RET n"))
+    (should (equal (should-error (execute-kbd-macro (kbd "n")))
+                   '(user-error "No next article")))
+    (should (string-prefix-p "Title: Dormant Diary post 3\n" (buffer-string)))
+    (should (equal (elfeed-calm-test--room-line) "  Dormant Diary post 3"))))
+
+(ert-deftest elfeed-calm-test-quit-returns-to-reading-room ()
+  "Quitting an article selects the Reading Room's window and spot again.
+Without moving to another article point is exactly where it was.  The
+Reading Room comes back even if another buffer was shown in the
+article's window meanwhile, which `quit-window' alone would return to."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 1")
+    (forward-char 5)
+    (let ((window (selected-window))
+          (pos (point)))
+      (execute-kbd-macro
+       (kbd "RET C-x b *Messages* RET C-x b *elfeed-entry* RET q"))
+      (should (eq (selected-window) window))
+      (should (equal (buffer-name) "*elfeed-calm*"))
+      (should (= (point) pos)))))
+
+(ert-deftest elfeed-calm-test-article-in-other-window ()
+  "An `elfeed-show-entry-switch' that uses another window is respected.
+In a frame already split, with an article opened from search in the
+other window, the article reuses that window, and the Reading Room
+stays in its own, whose point follows the articles shown.  Next goes
+on from the article shown, even after the reader moves point in the
+Reading Room, or from point when a redraw dropped that article.
+Quitting shows search in the other window again and selects the
+Reading Room's, which `quit-window' alone would not."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-show-entry-switch #'pop-to-buffer))
+      (call-interactively #'elfeed-calm)
+      (let ((window (selected-window))
+            (other (split-window)))
+        (with-selected-window other
+          (let ((elfeed-show-entry-switch #'switch-to-buffer))
+            (call-interactively #'elfeed-search)
+            (execute-kbd-macro (kbd "RET"))))
+        (elfeed-calm-test--goto "  Served Journal post 1")
+        (execute-kbd-macro (kbd "RET"))
+        (should (eq (selected-window) other))
+        (should (equal (buffer-name) "*elfeed-entry*"))
+        (should (eq (window-buffer window) (get-buffer "*elfeed-calm*")))
+        (execute-kbd-macro (kbd "n"))
+        (should (equal (with-selected-window window (elfeed-calm-test--line))
+                       "  Served Journal post 2"))
+        (with-selected-window window
+          (elfeed-calm-test--goto "  Dormant Diary post 1"))
+        (execute-kbd-macro (kbd "n"))
+        (should (eq elfeed-show-entry
+                    (elfeed-calm-test--entry "https://alpha.example/feed" 1)))
+        (execute-kbd-macro (kbd "n"))
+        (with-selected-window window
+          (let ((elfeed-calm-articles-per-feed 1))
+            (execute-kbd-macro (kbd "g"))))
+        (execute-kbd-macro (kbd "n"))
+        (should (string-prefix-p "Title: Prolific Daily post 1\n"
+                                 (buffer-string)))
+        (execute-kbd-macro (kbd "q"))
+        (should (eq (selected-window) window))
+        (should (equal (buffer-name) "*elfeed-calm*"))
+        (should (equal (elfeed-calm-test--line) "  Prolific Daily post 1"))
+        (should (eq (window-buffer other) (get-buffer "*elfeed-search*")))))))
+
+(ert-deftest elfeed-calm-test-preview-keeps-unread ()
+  "SPC shows the article in another window and leaves it unread.
+It does so even when `display-buffer-alist' sends Elfeed's article
+buffer to the selected window.  The Reading Room's window stays
+selected with point in place."
+  (elfeed-calm-test-with-fixture
+    (let ((display-buffer-alist
+           '(("\\`\\*elfeed-entry\\*\\'" display-buffer-same-window))))
+      (call-interactively #'elfeed-calm)
+      (let* ((window (selected-window))
+             (entry (elfeed-calm-test--goto "  Served Journal post 1"))
+             (pos (point)))
+        (execute-kbd-macro (kbd "SPC"))
+        (should (eq (selected-window) window))
+        (should (equal (buffer-name) "*elfeed-calm*"))
+        (should (= (point) pos))
+        (let ((article (get-buffer-window "*elfeed-entry*")))
+          (should article)
+          (should-not (eq article window))
+          (should (eq (buffer-local-value 'elfeed-show-entry (window-buffer article))
+                      entry))
+          (should (elfeed-tagged-p 'unread entry))
+          (should (equal (elfeed-calm-test--dimmed) '("Prolific Daily post 1"))))))))
+
+(ert-deftest elfeed-calm-test-browse-marks-read ()
+  "b sends the article's link to the browser and marks the article read."
+  (elfeed-calm-test-with-fixture
+    (let* ((urls nil)
+           (browse-url-browser-function (lambda (url &rest _) (push url urls))))
+      (call-interactively #'elfeed-calm)
+      (let ((entry (elfeed-calm-test--goto "  Dormant Diary post 2"))
+            (pos (point)))
+        (execute-kbd-macro (kbd "b"))
+        (should (equal urls '("https://dormant.example/feed/post-2")))
+        (should-not (elfeed-tagged-p 'unread entry))
+        (should (equal (elfeed-calm-test--dimmed)
+                       '("Prolific Daily post 1" "Dormant Diary post 2")))
+        (should (equal (buffer-name) "*elfeed-calm*"))
+        (should (= (point) pos))))))
+
+(ert-deftest elfeed-calm-test-toggle-unread ()
+  "u toggles the article's unread tag, dimming it in place."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((entry (elfeed-calm-test--goto "  Prolific Daily post 1"))
+          (pos (point)))
+      (execute-kbd-macro (kbd "u"))
+      (should (elfeed-tagged-p 'unread entry))
+      (should-not (elfeed-calm-test--dimmed))
+      (execute-kbd-macro (kbd "u"))
+      (should-not (elfeed-tagged-p 'unread entry))
+      (should (equal (elfeed-calm-test--dimmed) '("Prolific Daily post 1")))
+      (should (= (point) pos)))))
+
+(ert-deftest elfeed-calm-test-article-commands-on-other-keys ()
+  "Elfeed's article commands are taken over on whatever keys they are.
+Here, as with evil-collection, `elfeed-show-next' and `elfeed-show-prev'
+are on g j and g k, and Z Z quits with `kill-current-buffer', leaving
+point on the line of the article shown last."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-show-mode-map (define-keymap
+                                  "g j" #'elfeed-show-next
+                                  "g k" #'elfeed-show-prev
+                                  "Z Z" #'kill-current-buffer)))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Served Journal post 1")
+      (execute-kbd-macro (kbd "RET g j g k g j g j"))
+      (let ((entry elfeed-show-entry))
+        (should (eq entry
+                    (elfeed-calm-test--entry "https://alpha.example/feed" 1)))
+        (execute-kbd-macro (kbd "Z Z"))
+        (should-not (get-buffer "*elfeed-entry*"))
+        (should (equal (get-text-property (point) 'elfeed-calm-entry-id)
+                       (elfeed-entry-id entry)))))))
+
+(ert-deftest elfeed-calm-test-search-articles-unaffected ()
+  "After the Reading Room, an article opened from search navigates by search."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 1")
+    (execute-kbd-macro (kbd "RET q"))
+    (call-interactively #'elfeed-search)
+    (goto-char (point-min))
+    (let ((second (save-excursion
+                    (forward-line 1)
+                    (get-text-property (point) 'elfeed-entry))))
+      (execute-kbd-macro (kbd "RET n"))
+      (should (equal (buffer-name) "*elfeed-entry*"))
+      (should (eq elfeed-show-entry second))
+      (execute-kbd-macro (kbd "q"))
+      (should (equal (buffer-name) "*elfeed-search*"))
+      (should (equal (elfeed-calm-test--room-line) "  Served Journal post 1")))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here

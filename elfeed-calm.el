@@ -17,6 +17,13 @@
 ;; and read articles stay in place, dimmed.  The view counts no unread
 ;; articles.
 ;;
+;; Move between articles with n and p, between feeds with N and P, or
+;; jump to a feed with j.  RET opens an article in Elfeed's article
+;; view and marks it read, SPC previews it without marking it, b opens
+;; its link in a browser and u toggles its unread tag.  In an article
+;; opened from the Reading Room, Elfeed's next and previous commands
+;; follow the Reading Room, and quitting returns to it.
+;;
 ;; The Reading Room reads the local database only.  It never fetches,
 ;; and it ignores the filter and result limit of the Elfeed search
 ;; buffer.
@@ -29,6 +36,7 @@
 
 (require 'cl-lib)
 (require 'elfeed)
+(require 'elfeed-show)
 
 (defgroup elfeed-calm nil
   "Browse Elfeed by feed instead of by timeline."
@@ -129,10 +137,14 @@ the window is too narrow."
              (propertize age 'face 'elfeed-calm-age)))
    "\n"))
 
+(defvar-local elfeed-calm--groups nil
+  "The groups shown in the Reading Room in this buffer, in order.")
+
 (defun elfeed-calm--redraw (&rest _)
   "Redraw the Reading Room in the current buffer from the database."
   (let ((inhibit-read-only t)
         (groups (elfeed-calm-groups)))
+    (setq elfeed-calm--groups groups)
     (erase-buffer)
     (insert (propertize "Reading Room" 'face 'elfeed-calm-title) "\n")
     (unless groups
@@ -152,6 +164,20 @@ the window is too narrow."
                               'elfeed-calm-entry-id (elfeed-entry-id entry))))))
     (goto-char (point-min))))
 
+;; Reading Room commands
+
+(defvar-keymap elfeed-calm-mode-map
+  :doc "Keymap for `elfeed-calm-mode'."
+  "n" #'elfeed-calm-next-article
+  "p" #'elfeed-calm-previous-article
+  "N" #'elfeed-calm-next-feed
+  "P" #'elfeed-calm-previous-feed
+  "j" #'elfeed-calm-jump-to-feed
+  "RET" #'elfeed-calm-open
+  "SPC" #'elfeed-calm-preview
+  "b" #'elfeed-calm-browse-url
+  "u" #'elfeed-calm-toggle-unread)
+
 (define-derived-mode elfeed-calm-mode special-mode "Elfeed-Calm"
   "Major mode for the Elfeed Reading Room.
 Each heading line carries its feed ID in the `elfeed-calm-feed-id'
@@ -159,9 +185,249 @@ text property, and each article line its entry ID in the
 `elfeed-calm-entry-id' text property.
 
 Long lines wrap at word boundaries, so that in a narrow window a
-heading's age moves to the next screen line whole."
+heading's age moves to the next screen line whole.
+
+\\{elfeed-calm-mode-map}"
   (setq-local revert-buffer-function #'elfeed-calm--redraw)
   (setq-local word-wrap t))
+
+(defun elfeed-calm--find (property value)
+  "Return the start of the first text with PROPERTY `equal' to VALUE, or nil."
+  (cl-loop for pos = (point-min)
+           then (next-single-property-change pos property)
+           while pos
+           when (equal (get-text-property pos property) value) return pos))
+
+(defun elfeed-calm--goto (property direction noun)
+  "Move to the nearest line with PROPERTY after the current line.
+With DIRECTION -1 instead of 1, move to the nearest one before it.
+If there is none, stay put and signal a `user-error' about NOUN.
+Return the new position."
+  (goto-char
+   (or (save-excursion
+         (forward-line 0)
+         (cl-loop while (zerop (forward-line direction))
+                  when (get-text-property (point) property) return (point)))
+       (user-error "No %s %s" (if (> direction 0) "next" "previous") noun))))
+
+(defun elfeed-calm-next-article ()
+  "Move to the next article, across feeds."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--goto 'elfeed-calm-entry-id 1 "article"))
+
+(defun elfeed-calm-previous-article ()
+  "Move to the previous article, across feeds."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--goto 'elfeed-calm-entry-id -1 "article"))
+
+(defun elfeed-calm-next-feed ()
+  "Move to the next feed's heading."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--goto 'elfeed-calm-feed-id 1 "feed"))
+
+(defun elfeed-calm-previous-feed ()
+  "Move to the previous feed's heading."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--goto 'elfeed-calm-feed-id -1 "feed"))
+
+(defun elfeed-calm-jump-to-feed (feed-id)
+  "Move to the heading of the feed with FEED-ID.
+Interactively, read the title of a feed in the Reading Room with
+completion.  Feeds sharing a title are told apart by their feed IDs."
+  (interactive
+   (let* ((titles (mapcar #'elfeed-calm-group-title elfeed-calm--groups))
+          (feeds (cl-loop for group in elfeed-calm--groups
+                          for title in titles
+                          for id = (elfeed-calm-group-feed-id group)
+                          collect (cons (if (> (cl-count title titles
+                                                         :test #'equal)
+                                               1)
+                                            (format "%s (%s)" title id)
+                                          title)
+                                        id))))
+     (list (or (cdr (assoc (completing-read "Feed: " feeds nil t) feeds))
+               (user-error "No such feed"))))
+   elfeed-calm-mode)
+  (goto-char (elfeed-calm--find 'elfeed-calm-feed-id feed-id)))
+
+(defun elfeed-calm--entry ()
+  "Return the entry on the current line, or signal a `user-error'."
+  (elfeed-db-get-entry
+   (or (get-text-property (pos-bol) 'elfeed-calm-entry-id)
+       (user-error "No article on this line"))))
+
+(defun elfeed-calm--update-entry (entry)
+  "Dim ENTRY's line in the current buffer if ENTRY is read, else undim it."
+  (when-let* ((start (elfeed-calm--find 'elfeed-calm-entry-id
+                                         (elfeed-entry-id entry))))
+    (let ((inhibit-read-only t))
+      ;; The title follows two spaces of indentation.
+      (put-text-property (+ start 2) (save-excursion (goto-char start)
+                                                     (pos-eol))
+                         'face (unless (elfeed-tagged-p 'unread entry)
+                                 'elfeed-calm-read-article)))))
+
+(defun elfeed-calm-open ()
+  "Open the article on this line with `elfeed-show-entry' and mark it read.
+In the article, Elfeed's next and previous commands walk the articles
+of the Reading Room, and quitting returns here."
+  (interactive nil elfeed-calm-mode)
+  (let ((entry (elfeed-calm--entry)))
+    (elfeed-untag entry 'unread)
+    (elfeed-calm--show entry (current-buffer) (selected-window))))
+
+(defun elfeed-calm-preview ()
+  "Show the article on this line in another window, leaving it unread.
+The Reading Room stays selected.  The article behaves as if opened
+with \\[elfeed-calm-open]."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--show (elfeed-calm--entry) (current-buffer) (selected-window)
+                     (lambda (buffer)
+                       (display-buffer buffer '(nil (inhibit-same-window . t))))))
+
+(defun elfeed-calm-browse-url (&optional secondary)
+  "Open the link of the article on this line with `browse-url'; mark it read.
+With prefix argument SECONDARY, use `browse-url-secondary-browser-function'."
+  (interactive "P" elfeed-calm-mode)
+  (let* ((entry (elfeed-calm--entry))
+         (link (or (elfeed-entry-link entry)
+                   (user-error "This article has no link"))))
+    (when (elfeed--confirm-browse-url-p)
+      (elfeed-untag entry 'unread)
+      (elfeed-calm--update-entry entry)
+      (elfeed-browse-url link secondary))))
+
+(defun elfeed-calm-toggle-unread ()
+  "Toggle the `unread' tag of the article on this line."
+  (interactive nil elfeed-calm-mode)
+  (let ((entry (elfeed-calm--entry)))
+    (if (elfeed-tagged-p 'unread entry)
+        (elfeed-untag entry 'unread)
+      (elfeed-tag entry 'unread))
+    (elfeed-calm--update-entry entry)))
+
+;; Articles opened from the Reading Room
+
+(defvar-local elfeed-calm--room nil
+  "In an article opened from a Reading Room, that Reading Room's buffer.")
+
+(defvar-local elfeed-calm--window nil
+  "In an article opened from a Reading Room, the window it was opened from.")
+
+(define-minor-mode elfeed-calm-article-mode
+  "Minor mode for an Elfeed article opened from the Reading Room.
+It takes over Elfeed's article commands on whatever keys they are:
+`elfeed-show-next' and `elfeed-show-prev', and the scrolling commands
+that call them, walk the articles of the Reading Room instead of the
+search buffer, and `quit-window' and `kill-current-buffer' return to
+the Reading Room.
+
+`elfeed-show-entry' turns the mode off by resetting the major mode, so
+an article opened from elsewhere in the same buffer is unaffected."
+  :interactive nil
+  :keymap (define-keymap
+            "<remap> <elfeed-show-next>" #'elfeed-calm-article-next
+            "<remap> <elfeed-show-prev>" #'elfeed-calm-article-previous
+            "<remap> <elfeed-show-scroll-up-or-next>"
+            #'elfeed-calm-article-scroll-up-or-next
+            "<remap> <elfeed-show-scroll-down-or-prev>"
+            #'elfeed-calm-article-scroll-down-or-previous
+            "<remap> <quit-window>" #'elfeed-calm-article-quit
+            "<remap> <kill-current-buffer>" #'elfeed-calm-article-kill))
+
+(defun elfeed-calm--show (entry room window &optional switch)
+  "Show ENTRY with `elfeed-show-entry', displaying it with SWITCH.
+SWITCH defaults to `elfeed-show-entry-switch'.  The article walks the
+Reading Room ROOM and returns to WINDOW; see `elfeed-calm-article-mode'."
+  (let* ((switch (or switch elfeed-show-entry-switch))
+         (elfeed-show-entry-switch
+          (lambda (buffer)
+            (with-current-buffer buffer
+              (elfeed-calm-article-mode)
+              (add-hook 'elfeed-show-update-hook #'elfeed-calm--article-update
+                        nil t)
+              (setq elfeed-calm--room room
+                    elfeed-calm--window window))
+            (funcall switch buffer))))
+    (elfeed-show-entry entry)))
+
+(defun elfeed-calm--article-update ()
+  "Dim or undim the shown article's line in its Reading Room."
+  (let ((entry elfeed-show-entry))
+    (when (buffer-live-p elfeed-calm--room)
+      (with-current-buffer elfeed-calm--room
+        (elfeed-calm--update-entry entry)))))
+
+(defun elfeed-calm--article-step (direction)
+  "Open the Reading Room's article after the shown one and mark it read.
+With DIRECTION -1 instead of 1, open the one before it.  The Reading
+Room's point follows."
+  (let ((entry elfeed-show-entry)
+        (room elfeed-calm--room)
+        (window elfeed-calm--window))
+    (with-current-buffer room
+      (let ((pos (save-excursion
+                   (goto-char (or (elfeed-calm--find 'elfeed-calm-entry-id
+                                                     (elfeed-entry-id entry))
+                                  (point)))
+                   (elfeed-calm--goto 'elfeed-calm-entry-id direction
+                                      "article"))))
+        (goto-char pos)
+        (dolist (room-window (get-buffer-window-list nil nil t))
+          (set-window-point room-window pos))
+        (setq entry (elfeed-calm--entry))))
+    (funcall elfeed-show-entry-delete)
+    (elfeed-untag entry 'unread)
+    (elfeed-calm--show entry room window)))
+
+(defun elfeed-calm-article-next ()
+  "Open the Reading Room's next article, across feeds, and mark it read."
+  (interactive nil elfeed-calm-article-mode)
+  (elfeed-calm--article-step 1))
+
+(defun elfeed-calm-article-previous ()
+  "Open the Reading Room's previous article, across feeds, and mark it read."
+  (interactive nil elfeed-calm-article-mode)
+  (elfeed-calm--article-step -1))
+
+(defun elfeed-calm-article-scroll-up-or-next ()
+  "Scroll the article up, or at its end open the Reading Room's next one."
+  (interactive nil elfeed-calm-article-mode)
+  (condition-case nil
+      (scroll-up-command)
+    (error (elfeed-calm-article-next))))
+
+(defun elfeed-calm-article-scroll-down-or-previous ()
+  "Scroll the article down, or at its start open the previous one at its end."
+  (interactive nil elfeed-calm-article-mode)
+  (condition-case nil
+      (scroll-down-command)
+    (error (elfeed-calm-article-previous)
+           (goto-char (point-max)))))
+
+(defun elfeed-calm-article-quit (&optional kill)
+  "Quit the article with `quit-window' and return to the Reading Room.
+Select the window the article was opened from, show the Reading Room
+there and move to the line of this article, unless point is on it
+already.  With prefix argument KILL, kill the article's buffer."
+  (interactive "P" elfeed-calm-article-mode)
+  (let ((entry elfeed-show-entry)
+        (room elfeed-calm--room)
+        (window elfeed-calm--window))
+    (quit-window kill)
+    (when (buffer-live-p room)
+      (when (window-live-p window)
+        (select-window window))
+      (switch-to-buffer room nil t)
+      (let ((pos (elfeed-calm--find 'elfeed-calm-entry-id
+                                    (elfeed-entry-id entry))))
+        (when (and pos (/= pos (pos-bol)))
+          (goto-char pos))))))
+
+(defun elfeed-calm-article-kill ()
+  "Kill the article's buffer and return to the Reading Room."
+  (interactive nil elfeed-calm-article-mode)
+  (elfeed-calm-article-quit t))
 
 ;;;###autoload
 (defun elfeed-calm ()

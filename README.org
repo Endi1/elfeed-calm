@@ -55,7 +55,54 @@ Customize them with =M-x customize-group RET elfeed-calm=:
 
 The view reads the local database only.  It never fetches, and neither
 the filter nor the result limit of the Elfeed search buffer applies to
-it.  Press =g= to redraw it from the database and =q= to quit.
+it.
+
+** Keys
+
+| Key       | Action                                                     |
+|-----------+------------------------------------------------------------|
+| =n= / =p= | Next / previous article, across feeds                      |
+| =N= / =P= | Next / previous feed heading                               |
+| =j=       | Jump to a feed's heading, chosen with completion           |
+| =RET=     | Open the article in Elfeed's article view and mark it read |
+| =SPC=     | Preview the article in another window, leaving it unread   |
+| =b=       | Open the article's link with =browse-url= and mark it read |
+| =u=       | Toggle the article's =unread= tag                          |
+| =g=       | Redraw from the database                                   |
+| =q=       | Quit                                                       |
+
+=n= and =p= skip headings and blank lines, and say so when there is no
+further article.  In =j=, feeds sharing a title are told apart by
+their feed ID, usually its URL.  With a prefix argument, =b= uses
+=browse-url-secondary-browser-function=, and it asks first if
+=elfeed-confirm-browse-url= says so, as in Elfeed's search buffer.
+Whenever these keys change whether an article is read, its line is
+dimmed or undimmed in place; the feeds are not reordered.
+
+** Reading an article
+
+=RET= shows the article with Elfeed's own article view, displayed
+through =elfeed-show-entry-switch= as usual.  =SPC= shows it in another
+window and keeps the Reading Room selected; selecting that window gives
+the same article view.
+
+In an article opened from the Reading Room, Elfeed's next and previous
+commands (=n= and =p=, and =SPC= and =DEL= past the end or start of the
+article) walk the Reading Room's articles in the order shown there,
+across feeds, instead of the search buffer's.  Each article reached
+this way is marked read, and the Reading Room's point follows it.
+Past the first or last article they stay put and say so.  Quitting the
+article (=q=) selects the window it was opened from, shows the Reading
+Room there and puts point on the line of the article shown last;
+without moving to another article, point is exactly where it was.
+Marking the article unread there (=u=) undims its line too.
+
+The Reading Room takes over Elfeed's commands, not keys:
+=elfeed-show-next=, =elfeed-show-prev=, the scrolling commands that
+call them, =quit-window= and =kill-current-buffer=.  It works with
+whatever keys you have for them, such as evil-collection's.  Articles
+opened from the Elfeed search buffer behave exactly as before, even in
+the same article buffer.
 
 An [[https://github.com/fasheng/elfeed-protocol][elfeed-protocol]] account in =elfeed-feeds= (Fever, ownCloud News and
 so on) is listed as the feeds it has delivered entries for, not as one
