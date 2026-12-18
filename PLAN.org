@@ -1,0 +1,140 @@
+#+title: elfeed-calm — implementation plan
+#+startup: overview
+
+* Goal
+
+Opening Elfeed after three weeks away should feel like browsing a bookshelf, not checking an inbox. Give writers comparable space regardless of publishing frequency. Let readers choose what to read without asking them to clear a backlog.
+
+This is an alternative frontend for [[https://github.com/skeeto/elfeed][Elfeed]], inspired by Dynomight's [[https://dynomight.net/feed-readers/][Feed readers have colossal screaming design issues]]. Keep ordinary Elfeed search and article viewing available. The default experience must work with existing subscriptions and no curation.
+
+* How to pick up the work
+
+Start with the first unchecked item in the requested release. The numbered items are the suggested implementation order, not a requirement to make one commit per item. Mark completed items here and record any material deviations. Treat the release checks as the handoff criteria.
+
+Build v0.1 first and use it with real subscriptions before expanding scope. In particular, find out whether three articles per feed is the right default and whether navigation stays predictable during updates. Don't build ranking infrastructure to answer those questions.
+
+* v0.1 — Calm browsing
+** Phase 1: Reading Room
+
+=M-x elfeed-calm= opens a read-only buffer. Example layout:
+
+#+begin_example
+  Reading Room                              Thursday, December 17
+
+  ▾ Dynomight                                                 3h
+      Feed readers have colossal screaming design issues
+      Underrated reasons to be thankful VI
+      Scattered thoughts on how doing math feels
+
+  ▾ Simon Willison                                            5h
+      A new way to run LLMs locally
+      Notes on SQLite performance
+      What I learned from building Datasette
+
+  ▸ Julia Evans                                               4d
+
+  ▾ Paul Graham                                               1y
+      The best essay
+      How to do great work
+      What to work on
+#+end_example
+
+- [ ] 01. Implement =elfeed-calm-mode= derived from =special-mode=. Group by feed ID, not display title. Show current subscriptions, not every feed retained in the database. Sort by newest eligible publication, with deterministic ties.
+- [ ] 02. Show the latest N articles per feed, newest first. Default =elfeed-calm-articles-per-feed= to 3. Include read and unread entries without an age cutoff. Don't inherit the search buffer's filter or result limit.
+- [ ] 03. Give headings, relative dates and read articles customizable, theme-friendly faces. Right-align the latest publication age when space permits. Dim read articles in place. No unread counters in the buffer, header or mode line.
+- [ ] 04. Implement keyboard navigation, feed completion, opening, previewing and browser actions. Opening marks an entry read; previewing does not. Article next/previous follows the originating view's visible article order. Returning restores the source window and point.
+- [ ] 05. Fold individual feeds or all feeds. Keep fold state per buffer. Article navigation skips folded entries.
+- [ ] 06. Keep the browsing order stable while updates arrive. Refresh read status in place; defer reordering until explicit refresh or reopening. Preserve folds, point and window position by identity across refreshes. If an entry falls out of the latest N, fall back to its feed heading.
+- [ ] 07. Open a feed's complete locally stored archive from its heading. Group entries by month, newest first, load large histories incrementally, support feed-local search and return to the same spot in the Reading Room.
+
+*** Proposed bindings
+
+| Key             | Action                                            |
+|-----------------+---------------------------------------------------|
+| =n= / =p=       | Next / previous visible article                   |
+| =N= / =P=       | Next / previous feed                              |
+| =RET=           | Open article or feed archive                      |
+| =TAB= / =S-TAB= | Toggle current feed / all feeds                   |
+| =SPC=           | Preview without marking read                      |
+| =b= / =u=       | Open in browser / toggle unread                   |
+| =j=             | Jump to a subscribed feed via =completing-read=    |
+| =g= / =G=       | Refresh from local database / fetch feed updates  |
+| =/=             | Open standard Elfeed search                        |
+| =q=             | Return to previous view or quit                   |
+
+*** Release check
+
+Use a prolific feed, a feed last updated over a year ago, two feeds with identical titles and an unsubscribed feed still in the database. Open with a restrictive Elfeed search filter active. Verify grouping, limits and archive access. Read and preview articles across feed boundaries, fold a feed, fetch updates and refresh. Check that nothing jumps unexpectedly, read articles stay visible, and ordinary Elfeed search still works independently. Try a narrow window and an empty subscription list.
+
+* v0.2 — Intentional reading
+
+** Phase 2: Subscription management
+
+- [ ] 08. Add manual feed tiers. New subscriptions default to Regular. Within each Reading Room section, retain recency ordering.
+- [ ] 09. Add a directory with all subscriptions sorted alphabetically within tiers. This is the stable place to find a writer regardless of publication date.
+- [ ] 10. Change tiers from either view: =t= selects via completion, =>= / =<= promotes / demotes, =*= toggles Favorite and =m= moves to Library. Demotion never unsubscribes or deletes entries.
+
+| Tier      | Reading Room behavior                                  |
+|-----------+--------------------------------------------------------|
+| Favorites | First section, latest N articles per feed              |
+| Regular   | Main section, latest N articles per feed               |
+| Casual    | Secondary section, one latest article per feed         |
+| Library   | Directory and archive only                             |
+
+** Phase 3: Transparent filtering
+
+- [ ] 11. Add per-feed exclusion rules. Start with title regexps and Elfeed tags, then author, URL patterns and article length. Apply rules before taking N and computing feed recency. A hidden post must not consume a slot or move a feed to the top.
+- [ ] 12. Show excluded articles in a folded Filtered section of the archive. Explain each match inline, including the actual value and threshold where applicable. Open the matching rule to edit or remove it. Keep feeds with no eligible posts accessible from the directory.
+- [ ] 13. Bind =x= to create a rule from the current article. Preview affected entries before confirming. Make rules persistent, reversible and editable from Lisp. Never delete entries, mark them read or change standard Elfeed search results as a side effect of filtering.
+
+** Phase 4: Additional views and capture
+
+- [ ] 14. Offer quick switches: =1= Reading Room, =2= Directory, =3= Timeline (standard Elfeed search), =4= Favorites, =5= Saved. Reserve =6= for Highlights. Reuse navigation and presentation across custom views.
+- [ ] 15. Toggle the ordinary Elfeed =saved= tag with =s=. Saved articles remain accessible even after falling out of the latest N or moving a feed to Library.
+- [ ] 16. Support Org capture of an article link, selected quotation or associated note. Reuse existing link support where available. Keep Org-roam optional.
+
+*** Release check
+
+Demote a feed, save an older article and exclude a recurring title. Confirm the next eligible article fills the slot, the archive explains the exclusion and the saved article remains reachable. Restart Emacs, verify persistence, remove the rule and confirm the article returns. Standard search should still find excluded posts throughout.
+
+* v0.3 — Reading and personalization
+
+** Phase 5: Article reading
+
+- [ ] 17. Save and restore per-entry reading position, with a restart command. Make partial-read indicators optional. Keep progress distinct from Elfeed's unread tag.
+- [ ] 18. Improve =elfeed-show= / =shr= rendering where real articles expose problems: reading width, typography, blockquotes, code, inline footnotes, tables and optional math rendering. Avoid replacing the HTML renderer.
+- [ ] 19. For excerpt-only feeds, support on-demand full-text retrieval, local caching and per-feed opt-in automation. Check upstream Elfeed support first. Preserve original feed content and fall back to it on failure.
+
+** Phase 6: Optional recommendations
+
+- [ ] 20. Add opt-in local history for opens, likes, dismissals, saves, progress and last feed interaction. Provide a way to disable collection and clear history.
+- [ ] 21. Derive a simple feed affinity score. Favor explicit likes and saves over opens; use substantial reading and repeated dismissals as supporting evidence. Suggest tier changes, never apply them silently.
+- [ ] 22. Add =6= Highlights: a short, finite selection from subscriptions only, with a per-feed cap and an explanation for every choice. Respect filters and manual tier decisions. Never require recommendations to browse the archive.
+- [ ] 23. Suggest explicit rules for recurring dismissal patterns, such as seven dismissed Open Thread posts from one feed. Require confirmation and reuse the rule preview.
+- [ ] 24. Offer =intentional=, =balanced= and =engaging= strategies to adjust the relative weight of expressed preferences and observed behavior.
+
+*** Release check
+
+Resume a long article after restarting Emacs. Verify failed full-text retrieval leaves the original readable. With history disabled, confirm normal browsing works without recording interactions. With history enabled, verify every highlight is explainable, no outside content appears and suggestions never change subscriptions or filters without consent.
+
+* Implementation notes
+
+** Elfeed integration
+
+Start with =elfeed-calm.el= and a short =README.org= covering installation, use, bindings and validation. Split out data, views, archives, rules, reading or ranking when they merit separate files. Prefer built-in Emacs libraries and Elfeed as the only required package. Check the target Elfeed version before relying on upstream APIs.
+
+- Use a separate buffer rather than overriding =elfeed-search-print-entry-function=. Search assumes one entry per line; this view has headings, sections and folds. Allow opt-in startup via =elfeed-entry-point= without changing it globally on load.
+- Use =elfeed-feed-list= for active subscriptions and =elfeed-db-visit= for newest-first traversal. Collect bounded groups in one pass, not one full database scan per feed. Use =elfeed-feed-entries= for a single archive. Avoid dereferencing article bodies during ordinary browsing.
+- Associate rows with feed and entry IDs via text properties. Keep selection, ordering and filtering independent of rendering. Reuse a browsing snapshot until refresh; invalidate derived data on database changes without repeatedly rebuilding the buffer during a fetch.
+- Reuse =elfeed-show-entry=. It does not mark entries read itself. Use =elfeed-untag= / =elfeed-tag= for read state. Elfeed's normal article next/previous commands consult the search buffer; scope custom navigation to articles opened from this frontend.
+- Reuse =elfeed-update= for fetching and =elfeed-search= for the standard timeline. Keep opening and refreshing the local view independent of network access.
+
+** State and validation
+
+Elfeed owns subscriptions, articles, tags and persistence. Use namespaced =elfeed-meta= keys for per-feed tiers and per-entry position or ratings. Use =defcustom= for preferences and rules. Keep folds and navigation state buffer-local; rankings and grouped results are disposable. No second database.
+
+Exercise the release checks against an isolated temporary Elfeed database with representative entries, not the user's live data. Automate the core browsing flows as integration tests. Document the commands and tested Emacs/Elfeed versions. Measure refresh responsiveness on a large local database before adding more caching.
+
+** Out of scope
+
+No custom feed parser, mandatory services, synchronization, AI summaries, embeddings, automatic tier changes, reading streaks or inbox-zero goals. Reconsider additional features only if they improve the reading experience in actual use.
