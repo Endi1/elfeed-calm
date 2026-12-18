@@ -39,7 +39,7 @@ Build v0.1 first and use it with real subscriptions before expanding scope. In p
       What to work on
 #+end_example
 
-- [ ] 01. Implement =elfeed-calm-mode= derived from =special-mode=. Group by feed ID, not display title. Show current subscriptions, not every feed retained in the database. Sort by newest eligible publication, with deterministic ties.
+- [X] 01. Implement =elfeed-calm-mode= derived from =special-mode=. Group by feed ID, not display title. Show current subscriptions, not every feed retained in the database. Sort by newest eligible publication, with deterministic ties.
 - [ ] 02. Show the latest N articles per feed, newest first. Default =elfeed-calm-articles-per-feed= to 3. Include read and unread entries without an age cutoff. Don't inherit the search buffer's filter or result limit.
 - [ ] 03. Give headings, relative dates and read articles customizable, theme-friendly faces. Right-align the latest publication age when space permits. Dim read articles in place. No unread counters in the buffer, header or mode line.
 - [ ] 04. Implement keyboard navigation, feed completion, opening, previewing and browser actions. Opening marks an entry read; previewing does not. Article next/previous follows the originating view's visible article order. Returning restores the source window and point.
@@ -124,7 +124,7 @@ Resume a long article after restarting Emacs. Verify failed full-text retrieval 
 Start with =elfeed-calm.el= and a short =README.org= covering installation, use, bindings and validation. Split out data, views, archives, rules, reading or ranking when they merit separate files. Prefer built-in Emacs libraries and Elfeed as the only required package. Check the target Elfeed version before relying on upstream APIs.
 
 - Use a separate buffer rather than overriding =elfeed-search-print-entry-function=. Search assumes one entry per line; this view has headings, sections and folds. Allow opt-in startup via =elfeed-entry-point= without changing it globally on load.
-- Use =elfeed-feed-list= for active subscriptions and =elfeed-db-visit= for newest-first traversal. Collect bounded groups in one pass, not one full database scan per feed. Use =elfeed-feed-entries= for a single archive. Avoid dereferencing article bodies during ordinary browsing.
+- Use =elfeed-feed-list= for active subscriptions and =elfeed-db-visit= for newest-first traversal. Collect bounded groups in one pass, not one full database scan per feed. Use =elfeed-feed-entries= for a single archive. Avoid dereferencing article bodies during ordinary browsing. Deviation: an elfeed-protocol account in =elfeed-feeds= (Fever, ownCloud News and so on) is one URL for many feeds, so its subscriptions are the feed IDs of the form =ACCOUNT::FEED-URL= that have stored entries.
 - Associate rows with feed and entry IDs via text properties. Keep selection, ordering and filtering independent of rendering. Reuse a browsing snapshot until refresh; invalidate derived data on database changes without repeatedly rebuilding the buffer during a fetch.
 - Reuse =elfeed-show-entry=. It does not mark entries read itself. Use =elfeed-untag= / =elfeed-tag= for read state. Elfeed's normal article next/previous commands consult the search buffer; scope custom navigation to articles opened from this frontend.
 - Reuse =elfeed-update= for fetching and =elfeed-search= for the standard timeline. Keep opening and refreshing the local view independent of network access.
