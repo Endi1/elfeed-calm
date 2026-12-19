@@ -53,7 +53,8 @@ The fixture subscribes to:
 The database also holds \"Former Favourite\", recent but unsubscribed,
 and \"Former Served\", recent but from an account no longer subscribed.
 
-`float-time' returns `elfeed-calm-test--now' throughout.  Fetching
+`float-time' returns `elfeed-calm-test--now' throughout, 22:00 on
+4 March 2026 in the local time zone, UTC+10.  Fetching
 signals an error.  Elfeed's database, new-entry and tag hooks start
 empty, and what BODY adds to them is gone afterwards.  BODY's window
 configuration is undone and its Elfeed buffers are killed before the
@@ -68,7 +69,8 @@ database directory is deleted."
           ;; Redefining `float-time' must not write a native trampoline
           ;; to the user's eln-cache.
           (native-comp-enable-subr-trampolines nil)
-          (elfeed-calm-test--now (float-time))
+          (elfeed-calm-test--now
+           (float-time (date-to-time "2026-03-04T12:00:00Z")))
           (elfeed-new-entry-hook nil)
           (elfeed-db-update-hook nil)
           (elfeed-tag-hook nil)
@@ -83,7 +85,8 @@ database directory is deleted."
                           "https://alpha.example/feed"
                           "https://quiet.example/feed")))
      (unwind-protect
-         (cl-letf (((symbol-function 'elfeed-update-feed)
+         (cl-letf (((getenv "TZ") "<+10>-10")
+                   ((symbol-function 'elfeed-update-feed)
                     (lambda (&rest _) (error "Test tried to fetch a feed")))
                    ((symbol-function 'float-time)
                     (let ((float-time (symbol-function 'float-time)))
@@ -121,7 +124,8 @@ database directory is deleted."
                      . "https://beta.example/feed/post-2")))
                  nil)
            (save-window-excursion ,@body))
-       (dolist (name '("*elfeed-calm*" "*elfeed-search*" "*elfeed-entry*"))
+       (dolist (name '("*elfeed-calm*" "*elfeed-calm-archive*"
+                       "*elfeed-search*" "*elfeed-entry*"))
          (when (get-buffer name)
            (kill-buffer name)))
        (delete-directory elfeed-db-directory t))))
@@ -390,7 +394,8 @@ their feed IDs; a unique title is offered as it is."
 (ert-deftest elfeed-calm-test-open-marks-read ()
   "RET opens the article on point's line in Elfeed's article view.
 It marks the article read, dimmed in place in the Reading Room; u in
-the article undims it again.  On any other line RET is an error."
+the article undims it again.  On a line without an article or feed RET
+is an error."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (let ((window (selected-window))
@@ -406,7 +411,7 @@ the article undims it again.  On any other line RET is an error."
       (should (elfeed-tagged-p 'unread entry))
       (should (equal (elfeed-calm-test--dimmed) '("Prolific Daily post 1"))))
     (switch-to-buffer "*elfeed-calm*")
-    (dolist (line '("Reading Room" "" "▾ Served Journal  1d"))
+    (dolist (line '("Reading Room" ""))
       (elfeed-calm-test--goto line)
       (should (equal (should-error (execute-kbd-macro (kbd "RET")))
                      '(user-error "No article on this line")))
@@ -751,8 +756,8 @@ Reading Room buffer starts unfolded."
 (ert-deftest elfeed-calm-test-navigation-skips-folded ()
   "n and p skip folded feeds; other keys work on folded feeds as before.
 Past the last or first unfolded article n and p stay put and say so.
-N, P and j reach folded headings, and the article keys say there is
-no article on them."
+N, P and j reach folded headings, and the article keys other than RET
+say there is no article on them."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (elfeed-calm-test--goto "  Served Journal post 1")
@@ -774,7 +779,7 @@ no article on them."
     (should (equal (elfeed-calm-test--line) "▸ Prolific Daily  3h"))
     (execute-kbd-macro (kbd "j Served SPC J TAB RET"))
     (should (equal (elfeed-calm-test--line) "▸ Served Journal  1d"))
-    (dolist (key '("RET" "SPC" "b" "u"))
+    (dolist (key '("SPC" "b" "u"))
       (should (equal (should-error (execute-kbd-macro (kbd key)))
                      '(user-error "No article on this line"))))
     (should (equal (buffer-name) "*elfeed-calm*"))
@@ -1117,6 +1122,455 @@ keeping point on its article, and q, Z Z and Z Q quit."
               (execute-kbd-macro (kbd key))
               (should (window-live-p window))
               (should-not (eq (window-buffer window) room)))))
+      (evil-mode -1))))
+
+;; A feed's archive
+
+(defun elfeed-calm-test--prolific-archive (shown &optional filter)
+  "Return the text of Prolific Daily's archive showing SHOWN articles.
+SHOWN is at least 17, so that February has begun.  FILTER is the
+archive's filter, if any."
+  (cl-flet ((posts (from to)
+              (mapconcat (lambda (n) (format "  Prolific Daily post %d\n" n))
+                         (number-sequence from to))))
+    (concat "Prolific Daily\n"
+            (if filter (format "Filter: %s\n" filter) "")
+            "\nMarch 2026\n" (posts 1 16)
+            "\nFebruary 2026\n" (posts 17 shown)
+            (if (< shown 60) (format "  … %d older articles\n" (- 60 shown))
+              ""))))
+
+(ert-deftest elfeed-calm-test-archive-lists-feed-history ()
+  "RET on a feed's heading lists all its stored articles in its archive.
+The archive replaces the Reading Room in its window, read-only, with
+the feed's title, then the articles newest first under a heading per
+month of local time.  It shows more than the Reading Room's articles per
+feed, ignores the search buffer's filter and leaves it unchanged.
+Articles of the same date come in the order Elfeed keeps them.  A
+folded heading opens the archive too.  The folding and feed jumping
+keys do nothing in an archive.  An archive always opens at its top,
+wherever the archive last shown had point and window start."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-search-filter "@1-day-ago +unread #1")
+          (elfeed-calm-articles-per-feed 2))
+      (call-interactively #'elfeed-search)
+      (call-interactively #'elfeed-calm)
+      (let ((window (selected-window)))
+        (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+        (execute-kbd-macro (kbd "RET"))
+        (should (eq (selected-window) window))
+        (should (equal (buffer-name) "*elfeed-calm-archive*"))
+        (should buffer-read-only)
+        (should (equal (elfeed-calm-test--view)
+                       (elfeed-calm-test--prolific-archive 60)))
+        (should (equal (elfeed-calm-test--line) "Prolific Daily"))
+        (should (equal (elfeed-calm-test--runs 'face)
+                       '(("Prolific Daily" . elfeed-calm-title)
+                         ("March 2026" . elfeed-calm-feed-heading)
+                         ("Prolific Daily post 1" . elfeed-calm-read-article)
+                         ("February 2026" . elfeed-calm-feed-heading))))
+        (elfeed-calm-test--goto "  Prolific Daily post 2")
+        (dolist (key '("TAB" "<backtab>" "j"))
+          (execute-kbd-macro (kbd key))
+          (should (equal (elfeed-calm-test--view)
+                         (elfeed-calm-test--prolific-archive 60)))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2")))
+        (should (equal elfeed-search-filter "@1-day-ago +unread #1"))
+        (set-window-start nil (progn (elfeed-calm-test--goto
+                                      "  Prolific Daily post 22")
+                                     (point)))
+        (elfeed-calm-test--goto "  Prolific Daily post 24")
+        (execute-kbd-macro (kbd "q"))
+        (should (equal (buffer-name) "*elfeed-calm*"))
+        (execute-kbd-macro (kbd "TAB"))
+        (should (equal (elfeed-calm-test--line) "▸ Prolific Daily  3h"))
+        (execute-kbd-macro (kbd "RET"))
+        (should (equal (elfeed-calm-test--view)
+                       (elfeed-calm-test--prolific-archive 60)))
+        (should (equal (elfeed-calm-test--line) "Prolific Daily"))
+        (should (= (window-start) (point-min)))
+        (execute-kbd-macro (kbd "M-> q"))
+        (elfeed-calm-test--add-feed
+         "https://alpha.example/feed" "Weekly Notes" '(10) 4)
+        (execute-kbd-macro
+         (kbd "j Weekly SPC Notes SPC (https://alpha.example/feed) RET RET"))
+        (should (equal (elfeed-calm-test--line) "Weekly Notes"))
+        (should (= (window-start) (point-min)))
+        (should (equal (elfeed-calm-test--view)
+                       "Weekly Notes
+
+March 2026
+  Weekly Notes post 1
+
+February 2026
+  Weekly Notes post 4
+  Weekly Notes post 2
+  Weekly Notes post 3
+"))))))
+
+(ert-deftest elfeed-calm-test-archive-of-each-feed ()
+  "Each archive holds its own feed's articles, told apart by feed ID.
+Of two feeds with one title, each archive has only its feed's articles,
+an untitled one shown by its link.  A feed served through an
+elfeed-protocol account has its own archive, without the articles of
+the same feed from another account.  A feed without articles has no
+archive."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro
+     (kbd "j Weekly SPC Notes SPC (https://beta.example/feed) RET RET"))
+    (should (equal (elfeed-calm-test--view)
+                   "Weekly Notes
+
+March 2026
+  Weekly Notes post 1
+
+February 2026
+  https://beta.example/feed/post-2
+"))
+    (execute-kbd-macro (kbd "q"))
+    (elfeed-calm-test--goto "▾ Served Blog  30d")
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal (elfeed-calm-test--view)
+                   "Served Blog
+
+February 2026
+  Served Blog post 1
+
+January 2026
+  Served Blog post 2
+"))
+    (execute-kbd-macro (kbd "q"))
+    (elfeed-calm-test--goto "  https://silent.example/feed")
+    (should (equal (should-error (execute-kbd-macro (kbd "RET")))
+                   '(user-error "This feed has no articles")))
+    (should (equal (buffer-name) "*elfeed-calm*"))))
+
+(ert-deftest elfeed-calm-test-archive-pages ()
+  "An archive shows `elfeed-calm-archive-page-size' articles at a time.
+A last line counts the articles not yet shown.  Moving down past the
+last article shown, or RET on that line, shows the next page below the
+text already there, the month continuing under its heading.  The pages
+come from the entries read on opening, so an article added since does
+not show.  N and P move by month."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-archive-page-size 25))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (elfeed-calm-test--view)
+                     (elfeed-calm-test--prolific-archive 25)))
+      (execute-kbd-macro (kbd "N"))
+      (should (equal (elfeed-calm-test--line) "March 2026"))
+      (execute-kbd-macro (kbd "N"))
+      (should (equal (elfeed-calm-test--line) "February 2026"))
+      (should (equal (should-error (execute-kbd-macro (kbd "P P")))
+                     '(user-error "No previous month")))
+      (should (equal (elfeed-calm-test--line) "March 2026"))
+      (execute-kbd-macro (kbd "M-> p"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 25"))
+      (should (equal (elfeed-calm-test--view)
+                     (elfeed-calm-test--prolific-archive 25)))
+      (execute-kbd-macro (kbd "n"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 26"))
+      (should (bolp))
+      (should (equal (elfeed-calm-test--view)
+                     (elfeed-calm-test--prolific-archive 50)))
+      (elfeed-calm-test--add-feed
+       "https://prolific.example/feed" "Prolific Daily" '(0.01) 61)
+      (elfeed-calm-test--goto "  … 10 older articles")
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 51"))
+      (should (equal (elfeed-calm-test--view)
+                     (elfeed-calm-test--prolific-archive 60)))
+      (should (equal (should-error (execute-kbd-macro (kbd "N")))
+                     '(user-error "No next month"))))))
+
+(ert-deftest elfeed-calm-test-archive-refresh ()
+  "g in an archive re-reads its feed, keeping point and what was shown.
+It shows every article shown before, even if new articles push them
+further down, with point and the window staying on the same article,
+month heading or line of older articles."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-archive-page-size 25))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+      (execute-kbd-macro (kbd "RET"))
+      (elfeed-calm-test--goto "  Prolific Daily post 25")
+      (execute-kbd-macro (kbd "n"))
+      (set-window-start nil (progn (elfeed-calm-test--goto
+                                    "  Prolific Daily post 20")
+                                   (point)))
+      (elfeed-calm-test--goto "  Prolific Daily post 30")
+      (elfeed-calm-test--add-feed
+       "https://prolific.example/feed" "Prolific Daily" '(0.01 0.02) 61)
+      (execute-kbd-macro (kbd "g"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 30"))
+      (should (equal (buffer-substring-no-properties (window-start) (point))
+                     (mapconcat (lambda (n) (format "  Prolific Daily post %d\n" n))
+                                (number-sequence 20 29))))
+      (should (equal (elfeed-calm-test--view)
+                     (replace-regexp-in-string
+                      "^March 2026\n"
+                      "\\&  Prolific Daily post 61\n  Prolific Daily post 62\n"
+                      (elfeed-calm-test--prolific-archive 50))))
+      (dolist (line '("February 2026" "  … 10 older articles"))
+        (set-window-start nil (progn (elfeed-calm-test--goto
+                                      "  Prolific Daily post 14")
+                                     (point)))
+        (elfeed-calm-test--goto line)
+        (let ((above (buffer-substring-no-properties (window-start) (point))))
+          (execute-kbd-macro (kbd "g"))
+          (should (equal (elfeed-calm-test--line) line))
+          (should (equal (buffer-substring-no-properties (window-start) (point))
+                         above)))))))
+
+(ert-deftest elfeed-calm-test-archive-search ()
+  "/ shows only the archive's articles matching an Elfeed search filter.
+The filter searches the feed's whole history, not only the pages
+shown, and shows above the articles.  Without matches the archive
+says so.  It shows the first page of matches, however many pages
+were shown before, and every window showing it comes back to its
+top, with point on its title.  Limit and age filters work as in Elfeed.
+/ starts from the current filter, which accepted as is stays the
+same, and an empty one shows every article again.  The search
+buffer's filter stays as it is."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-archive-page-size 25))
+      (call-interactively #'elfeed-search)
+      (let ((filter elfeed-search-filter))
+        (call-interactively #'elfeed-calm)
+        (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+        (execute-kbd-macro (kbd "RET"))
+        (elfeed-calm-test--goto "  … 35 older articles")
+        (execute-kbd-macro (kbd "RET"))
+        (let ((other (split-window)))
+          (dolist (window (list other (selected-window)))
+            (with-selected-window window
+              (set-window-start nil (progn (elfeed-calm-test--goto
+                                            "  Prolific Daily post 20")
+                                           (point)))
+              (elfeed-calm-test--goto "  Prolific Daily post 22")))
+          (execute-kbd-macro (kbd "/ post RET"))
+          (dolist (window (list other (selected-window)))
+            (should (= (window-start window) (point-min)))
+            (should (= (window-point window) (point-min))))
+          (delete-window other))
+        (should (equal (elfeed-calm-test--view)
+                       (elfeed-calm-test--prolific-archive 25 "post")))
+        (execute-kbd-macro (kbd "/ C-a C-k post-5 RET"))
+        (should (equal (elfeed-calm-test--view)
+                       (concat "Prolific Daily\nFilter: post-5\n"
+                               "\nMarch 2026\n  Prolific Daily post 5\n"
+                               "\nFebruary 2026\n"
+                               (mapconcat (lambda (n)
+                                            (format "  Prolific Daily post %d\n" n))
+                                          (number-sequence 50 59)))))
+        (should (equal (elfeed-calm-test--line) "Prolific Daily"))
+        (let ((view (elfeed-calm-test--view)))
+          (execute-kbd-macro (kbd "/ RET"))
+          (should (equal (elfeed-calm-test--view) view)))
+        (execute-kbd-macro (kbd "/ -unread RET"))
+        (should (equal (elfeed-calm-test--view)
+                       "Prolific Daily
+Filter: post-5 -unread
+
+No articles match.
+"))
+        (execute-kbd-macro (kbd "/ C-a C-k #26 RET"))
+        (should (equal (elfeed-calm-test--view)
+                       (string-replace
+                        "35 older articles" "1 older article"
+                        (elfeed-calm-test--prolific-archive 25 "#26"))))
+        (execute-kbd-macro (kbd "/ C-a C-k @2-days-ago SPC -unread RET"))
+        (should (equal (elfeed-calm-test--view)
+                       "Prolific Daily
+Filter: @2-days-ago -unread
+
+March 2026
+  Prolific Daily post 1
+"))
+        (execute-kbd-macro (kbd "/ C-a C-k RET"))
+        (should (equal (elfeed-calm-test--view)
+                       (elfeed-calm-test--prolific-archive 25)))
+        (should (equal elfeed-search-filter filter))
+        (should (equal (buffer-local-value 'elfeed-search-filter
+                                           (get-buffer "*elfeed-search*"))
+                       filter))))))
+
+(ert-deftest elfeed-calm-test-archive-articles ()
+  "An archive's articles open, preview, browse and toggle as in the Reading Room.
+Read status shows at once in the archive and the Reading Room.  An
+article's n and p walk the archive's articles across months and pages,
+only those matching its filter, and quitting returns to the archive on
+the article last shown."
+  (elfeed-calm-test-with-fixture
+    (let* ((elfeed-calm-archive-page-size 25)
+           (urls nil)
+           (browse-url-browser-function (lambda (url &rest _) (push url urls))))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+      (execute-kbd-macro (kbd "RET"))
+      (let ((window (selected-window))
+            (archive (current-buffer)))
+        (elfeed-calm-test--goto "  Prolific Daily post 2")
+        (execute-kbd-macro (kbd "RET"))
+        (should (eq (selected-window) window))
+        (should (string-prefix-p "Title: Prolific Daily post 2\n" (buffer-string)))
+        (dolist (buffer (list archive (get-buffer "*elfeed-calm*")))
+          (should (equal (elfeed-calm-test--dimmed buffer)
+                         '("Prolific Daily post 1" "Prolific Daily post 2"))))
+        (execute-kbd-macro (kbd "q"))
+        (should (eq (window-buffer window) archive))
+        (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
+        (execute-kbd-macro (kbd "n u"))
+        (should (equal (elfeed-calm-test--dimmed "*elfeed-calm*")
+                       '("Prolific Daily post 1" "Prolific Daily post 2"
+                         "Prolific Daily post 3")))
+        (execute-kbd-macro (kbd "u"))
+        (elfeed-calm-test--goto "  Prolific Daily post 16")
+        (execute-kbd-macro (kbd "RET n"))
+        (should (string-prefix-p "Title: Prolific Daily post 17\n" (buffer-string)))
+        (should (equal (with-current-buffer archive (elfeed-calm-test--line))
+                       "  Prolific Daily post 17"))
+        (execute-kbd-macro (kbd "q"))
+        (elfeed-calm-test--goto "  Prolific Daily post 25")
+        (execute-kbd-macro (kbd "RET n"))
+        (should (string-prefix-p "Title: Prolific Daily post 26\n" (buffer-string)))
+        (should (equal (with-current-buffer archive (elfeed-calm-test--view))
+                       (elfeed-calm-test--prolific-archive 50)))
+        (execute-kbd-macro (kbd "p q"))
+        (should (equal (elfeed-calm-test--line) "  Prolific Daily post 25"))
+        (should (equal (elfeed-calm-test--dimmed archive)
+                       '("Prolific Daily post 1" "Prolific Daily post 2"
+                         "Prolific Daily post 16" "Prolific Daily post 17"
+                         "Prolific Daily post 25" "Prolific Daily post 26")))
+        (elfeed-calm-test--goto "  Prolific Daily post 30")
+        (execute-kbd-macro (kbd "SPC"))
+        (should (eq (selected-window) window))
+        (should (equal (elfeed-calm-test--line) "  Prolific Daily post 30"))
+        (should (elfeed-tagged-p 'unread (elfeed-calm-test--entry
+                                          "https://prolific.example/feed" 30)))
+        (should (string-prefix-p "Title: Prolific Daily post 30\n"
+                                 (with-current-buffer "*elfeed-entry*"
+                                   (buffer-string))))
+        (delete-other-windows)
+        (execute-kbd-macro (kbd "n b"))
+        (should (equal urls '("https://prolific.example/feed/post-31")))
+        (should (member "Prolific Daily post 31" (elfeed-calm-test--dimmed archive)))
+        (execute-kbd-macro (kbd "/ post-5 RET n RET"))
+        (should (string-prefix-p "Title: Prolific Daily post 5\n" (buffer-string)))
+        (execute-kbd-macro (kbd "n n"))
+        (should (string-prefix-p "Title: Prolific Daily post 51\n" (buffer-string)))
+        (execute-kbd-macro (kbd "q"))
+        (should (eq (window-buffer window) archive))
+        (should (equal (elfeed-calm-test--line) "  Prolific Daily post 51"))))))
+
+(ert-deftest elfeed-calm-test-archive-quit-returns ()
+  "q in an archive returns to the feed's heading in the Reading Room.
+The heading is back on its row of the window, even if the Reading Room
+was refreshed meanwhile and its lines moved.  q in another window
+showing the archive returns to the window it was opened from.  If the
+Reading Room is gone, q just quits the archive."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((window (selected-window)))
+      (set-window-start nil (progn (elfeed-calm-test--goto "▾ Served Blog  30d")
+                                   (point)))
+      (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+      (let ((above (buffer-substring-no-properties (window-start) (point))))
+        (execute-kbd-macro (kbd "RET n n q"))
+        (should (eq (selected-window) window))
+        (should (equal (buffer-name) "*elfeed-calm*"))
+        (should (equal (elfeed-calm-test--line) "▾ Dormant Diary  1y"))
+        (should (equal (buffer-substring-no-properties (window-start) (point))
+                       above))
+        (execute-kbd-macro (kbd "RET"))
+        (elfeed-calm-test--add-feed
+         "https://quiet.example/feed" "Quiet Quarterly" '(40))
+        (select-window (split-window))
+        (switch-to-buffer "*elfeed-calm*")
+        (execute-kbd-macro (kbd "g"))
+        (switch-to-buffer "*elfeed-calm-archive*")
+        (execute-kbd-macro (kbd "q"))
+        (should (eq (selected-window) window))
+        (should (equal (elfeed-calm-test--line) "▾ Dormant Diary  1y"))
+        (should (equal (buffer-substring-no-properties (window-start) (point))
+                       "
+▾ Quiet Quarterly  40d
+  Quiet Quarterly post 1
+
+"))
+        (execute-kbd-macro (kbd "RET"))
+        (kill-buffer "*elfeed-calm*")
+        (execute-kbd-macro (kbd "q"))
+        (should (window-live-p window))
+        (should-not (eq (window-buffer window)
+                        (get-buffer "*elfeed-calm-archive*")))))))
+
+(ert-deftest elfeed-calm-test-archive-evil-normal-state-keys ()
+  "With `evil-mode', an archive's normal state has the Reading Room's keys.
+RET opens the archive from a heading and an article from it, g j and
+g k move by article, across pages, ] ] and [ [ by month, g O previews,
+g o and g x browse, u toggles unread and g r refreshes.  s searches,
+leaving / to evil's search.  TAB and J do nothing, and q, Z Z and Z Q
+return to the Reading Room."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (let* ((elfeed-calm-archive-page-size 25)
+               (urls nil)
+               (browse-url-browser-function (lambda (url &rest _) (push url urls))))
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-name) "*elfeed-calm-archive*"))
+          (should (eq evil-state 'normal))
+          (execute-kbd-macro (kbd "g j g j"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
+          (execute-kbd-macro (kbd "g k"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 1"))
+          (execute-kbd-macro (kbd "] ]"))
+          (should (equal (elfeed-calm-test--line) "February 2026"))
+          (execute-kbd-macro (kbd "[ ["))
+          (should (equal (elfeed-calm-test--line) "March 2026"))
+          (dolist (key '("TAB" "J"))
+            (execute-kbd-macro (kbd key))
+            (should (equal (elfeed-calm-test--line) "March 2026")))
+          (elfeed-calm-test--goto "  Prolific Daily post 25")
+          (execute-kbd-macro (kbd "g j"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 26"))
+          (execute-kbd-macro (kbd "u"))
+          (should (equal (elfeed-calm-test--dimmed "*elfeed-calm-archive*")
+                         '("Prolific Daily post 1" "Prolific Daily post 26")))
+          (execute-kbd-macro (kbd "g j g o g j g x"))
+          (should (equal urls '("https://prolific.example/feed/post-28"
+                                "https://prolific.example/feed/post-27")))
+          (execute-kbd-macro (kbd "g j g O"))
+          (should (equal (buffer-name) "*elfeed-calm-archive*"))
+          (should (string-prefix-p "Title: Prolific Daily post 29\n"
+                                   (with-current-buffer "*elfeed-entry*"
+                                     (buffer-string))))
+          (delete-other-windows)
+          (execute-kbd-macro (kbd "g r"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 29"))
+          (should (equal (elfeed-calm-test--view)
+                         (elfeed-calm-test--prolific-archive 50)))
+          (execute-kbd-macro (kbd "/ post SPC 4 2 RET"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 42"))
+          (execute-kbd-macro (kbd "s post-5 RET"))
+          (should (equal (elfeed-calm-test--line) "Prolific Daily"))
+          (should (equal (buffer-substring-no-properties (pos-bol 2) (pos-eol 2))
+                         "Filter: post-5"))
+          (execute-kbd-macro (kbd "g j RET"))
+          (should (string-prefix-p "Title: Prolific Daily post 5\n" (buffer-string)))
+          (switch-to-buffer "*elfeed-calm-archive*")
+          (dolist (key '("q" "Z Z" "Z Q"))
+            (execute-kbd-macro (kbd key))
+            (should (equal (buffer-name) "*elfeed-calm*"))
+            (should (equal (elfeed-calm-test--line) "▾ Prolific Daily  3h"))
+            (execute-kbd-macro (kbd "RET"))
+            (should (equal (buffer-name) "*elfeed-calm-archive*"))))
       (evil-mode -1))))
 
 (provide 'elfeed-calm-test)

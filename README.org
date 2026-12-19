@@ -65,7 +65,7 @@ it.
 | =n= / =p= | =g j= / =g k=         | Next / previous article, across feeds                      |
 | =N= / =P= | =] ]= / =[ [=         | Next / previous feed heading                               |
 | =j=       | =J=                   | Jump to a feed's heading, chosen with completion           |
-| =RET=     | =RET=                 | Open the article in Elfeed's article view and mark it read |
+| =RET=     | =RET=                 | Open the article and mark it read, or a heading's archive  |
 | =SPC=     | =g O=                 | Preview the article in another window, leaving it unread   |
 | =b=       | =g o=, =g x=          | Open the article's link with =browse-url= and mark it read |
 | =u=       | =u=                   | Toggle the article's =unread= tag                          |
@@ -136,8 +136,9 @@ Folds belong to the Reading Room buffer and follow feeds, not titles
 or positions: they last across =g= and =M-x elfeed-calm= while the
 buffer lives, but are not saved, so a new Reading Room buffer starts
 with every feed unfolded.  Feed keys (=N=, =P=, =j=) reach folded
-feeds as usual; on a folded heading, as on any heading, the article
-keys say there is no article on the line.
+feeds as usual; on a folded heading, as on any heading, =RET= opens
+the feed's archive and the other article keys say there is no article
+on the line.
 
 ** Reading an article
 
@@ -174,6 +175,60 @@ database: a feed removed on the server stays listed while its entries
 are stored, and a server feed with no stored entries is not listed.
 The account URL must not contain the password; pass it with =:password=
 or =:password-file= instead.
+
+** A feed's archive
+
+=RET= on a feed's heading, folded or not, opens the feed's archive in
+its window: every article of that feed stored in the local database,
+newest first, under a heading per month in local time (=March 2026=).
+Articles of the same date come in the order the Reading Room uses.
+The archive ignores =elfeed-calm-articles-per-feed= and the Elfeed
+search buffer's filter and result limit.  It tells feeds apart by feed
+ID, so two feeds sharing a title, or the same feed served through two
+elfeed-protocol accounts, each have their own archive.  A feed without
+stored articles has none.  There is one archive buffer,
+=*elfeed-calm-archive*=, reused for every feed; it always opens at its
+top, with point on the feed's title.
+
+A long history shows =elfeed-calm-archive-page-size= articles at first,
+100 by default, and a last line counting those not yet shown
+(=… 35 older articles=).  Moving down past the last article shown, with
+=n= or from an article, or =RET= on that line shows the next page below,
+leaving the text above and its month heading as they were.  Pages come
+from the entries read when the archive was drawn, so the archive does
+not change while you page through it.
+
+=/= (=s= in evil's normal state, where =/= stays evil's search) reads
+an Elfeed search filter, such as =+unread=, =@1-month-ago=, =#10= or a
+title regexp, and shows the feed's articles that match it, searching
+its whole history.  The archive shows the filter under its title and
+says so when nothing matches, with point back on the title at the top.
+=/= starts from the current filter; an empty one shows every article
+again.  The Elfeed search buffer and its filter stay as they are.
+
+Articles in the archive work as in the Reading Room, with the same
+keys: =RET=, =SPC=, =b= and =u= open, preview, browse and toggle them,
+and read status follows along in place in the archive and every
+Reading Room.  From an article opened there, next and previous walk the
+archive's articles, across months and pages and only those matching
+its filter, and quitting returns to the archive.
+
+| Key       | Evil normal state     | Action in the archive                                |
+|-----------+-----------------------+------------------------------------------------------|
+| =n= / =p= | =g j= / =g k=         | Next / previous article, across months and pages     |
+| =N= / =P= | =] ]= / =[ [=         | Next / previous month heading                        |
+| =/=       | =s=                   | Filter the archive with an Elfeed search filter      |
+| =g=       | =g r=                 | Redraw from the database, keeping your place         |
+| =q=       | =q=, =Z Z=, =Z Q=     | Return to the Reading Room                           |
+
+Folding and =j= do nothing in the archive.  =g= re-reads the feed with
+the current filter and keeps point on its article, month heading or
+line of older articles, on the same row, showing at least a page and,
+if the last article shown still matches, everything down to it.  =q=
+returns to the window and Reading Room the archive was opened from,
+with point on the feed's heading on the row it was on, even if the
+Reading Room was refreshed meanwhile; if that Reading Room is gone,
+=q= just quits.
 
 * Tests
 

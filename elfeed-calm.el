@@ -29,6 +29,13 @@
 ;; the Reading Room, Elfeed's next and previous commands follow the
 ;; Reading Room, and quitting returns to it.
 ;;
+;; RET on a feed's heading opens its archive: every stored article of
+;; the feed, newest first under a heading per month, shown a page of
+;; `elfeed-calm-archive-page-size' articles at a time.  / narrows it
+;; with an Elfeed search filter over the feed's whole history, N and P
+;; move by month, the article keys work as in the Reading Room, and q
+;; returns to the feed's heading.
+;;
 ;; The Reading Room reads the local database only.  It never fetches,
 ;; and it ignores the filter and result limit of the Elfeed search
 ;; buffer.
@@ -58,6 +65,10 @@
 
 (defcustom elfeed-calm-articles-per-feed 3
   "Number of a feed's newest articles listed under its heading."
+  :type 'natnum)
+
+(defcustom elfeed-calm-archive-page-size 100
+  "Number of articles a feed's archive shows at first and adds at each step."
   :type 'natnum)
 
 (defface elfeed-calm-title '((t :inherit bold :height 1.2))
@@ -161,6 +172,17 @@ shrinks to nothing when the window is too narrow."
 (defvar-local elfeed-calm--folded nil
   "The feed IDs of the feeds folded in this buffer.")
 
+(defun elfeed-calm--insert-article (entry)
+  "Insert ENTRY's article line, its title dimmed if ENTRY is read."
+  ;; Title as in the Elfeed search buffer, falling back to the link.
+  (let ((title (or (elfeed-meta entry :title) (elfeed-entry-title entry))))
+    (when (member title '(nil ""))
+      (setq title (elfeed-entry-link entry)))
+    (unless (memq 'unread (elfeed-entry-tags entry))
+      (setq title (propertize title 'face 'elfeed-calm-read-article)))
+    (insert (propertize (concat "  " title "\n")
+                        'elfeed-calm-entry-id (elfeed-entry-id entry)))))
+
 (defun elfeed-calm--insert-group (group)
   "Insert GROUP's heading and, unless the feed is folded, its articles."
   (let* ((id (elfeed-calm-group-feed-id group))
@@ -168,15 +190,88 @@ shrinks to nothing when the window is too narrow."
     (insert (propertize (elfeed-calm--heading group folded)
                         'elfeed-calm-feed-id id))
     (unless folded
-      (dolist (entry (elfeed-calm-group-entries group))
-        ;; Title as in the Elfeed search buffer, falling back to the link.
-        (let ((title (or (elfeed-meta entry :title) (elfeed-entry-title entry))))
-          (when (member title '(nil ""))
-            (setq title (elfeed-entry-link entry)))
-          (unless (memq 'unread (elfeed-entry-tags entry))
-            (setq title (propertize title 'face 'elfeed-calm-read-article)))
-          (insert (propertize (concat "  " title "\n")
-                              'elfeed-calm-entry-id (elfeed-entry-id entry))))))))
+      (mapc #'elfeed-calm--insert-article (elfeed-calm-group-entries group)))))
+
+;; A feed's archive
+
+(defvar-local elfeed-calm--room nil
+  "In an article or archive, the buffer of the view it was opened from.")
+
+(defvar-local elfeed-calm--window nil
+  "In an article or archive, the window it was opened from.")
+
+(defvar-local elfeed-calm--feed nil
+  "In an archive, the group of its feed as the Reading Room listed it.")
+
+(defvar-local elfeed-calm--heading-row 0
+  "In an archive, the screen row of its feed's heading in the Reading Room.")
+
+(defvar-local elfeed-calm--filter ""
+  "In an archive, its Elfeed search filter string.")
+
+(defvar-local elfeed-calm--entries nil
+  "In an archive, its feed's entries that match its filter, newest first.
+This is the snapshot read when the archive was last drawn.")
+
+(defvar-local elfeed-calm--shown 0
+  "In an archive, the number of `elfeed-calm--entries' it shows.")
+
+(defun elfeed-calm--insert-articles (count)
+  "Insert the lines of the archive's next COUNT articles at point.
+A month heading precedes each article of another month than the
+article before it, whether shown before or now.  If articles remain
+unshown, a last line says how many."
+  (let* ((shown elfeed-calm--shown)
+         (month (when (> shown 0)
+                  (format-time-string
+                   "%B %Y" (elfeed-entry-date
+                            (nth (1- shown) elfeed-calm--entries))))))
+    (dolist (entry (take count (nthcdr shown elfeed-calm--entries)))
+      (let ((new (format-time-string "%B %Y" (elfeed-entry-date entry))))
+        (unless (equal new month)
+          (setq month new)
+          (insert "\n" (propertize month 'face 'elfeed-calm-feed-heading
+                                   'elfeed-calm-month month)
+                  "\n")))
+      (elfeed-calm--insert-article entry)
+      (cl-incf elfeed-calm--shown)))
+  (let ((left (- (length elfeed-calm--entries) elfeed-calm--shown)))
+    (when (> left 0)
+      (insert (propertize (format "  … %d older article%s\n"
+                                  left (if (= left 1) "" "s"))
+                          'elfeed-calm-more t)))))
+
+(defun elfeed-calm--draw-archive ()
+  "Insert the archive, re-reading its feed's entries that match its filter.
+Show at least a page of articles and, with new entries, every article
+shown before that still matches, down to the last one shown."
+  (let* ((feed-id (elfeed-calm-group-feed-id elfeed-calm--feed))
+         (feed (elfeed-db-get-feed feed-id))
+         (filter (elfeed-search-parse-filter elfeed-calm--filter))
+         (last (when (> elfeed-calm--shown 0)
+                 (nth (1- elfeed-calm--shown) elfeed-calm--entries)))
+         (count 0)
+         entries)
+    ;; `elfeed-search-filter' ends the visit early on an age or limit.
+    ;; The visit binds `id' around its body, hence FEED-ID.
+    (elfeed-db-visit (entry)
+      (when (and (equal (elfeed-entry-feed-id entry) feed-id)
+                 (elfeed-search-filter filter entry feed count))
+        (push entry entries)
+        (cl-incf count)))
+    (setq entries (nreverse entries))
+    (let ((shown (max elfeed-calm-archive-page-size
+                      (1+ (or (cl-position last entries) -1)))))
+      (setq elfeed-calm--entries entries
+            elfeed-calm--shown 0)
+      (insert (propertize (elfeed-calm-group-title elfeed-calm--feed)
+                          'face 'elfeed-calm-title)
+              "\n")
+      (unless (equal elfeed-calm--filter "")
+        (insert "Filter: " elfeed-calm--filter "\n"))
+      (if entries
+          (elfeed-calm--insert-articles shown)
+        (insert "\nNo articles match.\n")))))
 
 (defun elfeed-calm--row (line)
   "Return the selected window's screen row LINE starts on, or 0 if above it."
@@ -192,18 +287,21 @@ shrinks to nothing when the window is too narrow."
 
 (defun elfeed-calm--line-finder ()
   "Return a function that finds point's line again after a redraw.
-The function returns the start of the line of the same article, or
-else of the same feed's heading; on a blank line, of the blank line
-above the heading that followed it; at the end of a buffer not empty,
-the end of the buffer; or else the first line."
+The function returns the start of the line of the same article, month
+heading or line of older articles, or else of the same feed's heading;
+on a blank line, of the blank line above the heading that followed it;
+at the end of a buffer not empty, the end of the buffer; or else the
+first line."
   (let ((end (and (eobp) (not (bobp))))
-        (entry-id (get-text-property (pos-bol) 'elfeed-calm-entry-id))
+        (line (cl-loop for property in '(elfeed-calm-entry-id
+                                         elfeed-calm-month elfeed-calm-more)
+                       for value = (get-text-property (pos-bol) property)
+                       when value return (list property value)))
         (feed-id (elfeed-calm--line-feed))
         (next-id (get-text-property (pos-bol 2) 'elfeed-calm-feed-id)))
     (lambda ()
       (or (cond (end (point-max))
-                ((and entry-id
-                      (elfeed-calm--find 'elfeed-calm-entry-id entry-id)))
+                ((and line (apply #'elfeed-calm--find line)))
                 (feed-id (elfeed-calm--find 'elfeed-calm-feed-id feed-id))
                 (next-id (when-let* ((heading (elfeed-calm--find
                                                'elfeed-calm-feed-id next-id)))
@@ -211,7 +309,7 @@ the end of the buffer; or else the first line."
           (point-min)))))
 
 (defun elfeed-calm--redraw (&rest _)
-  "Redraw the Reading Room in the current buffer from the database.
+  "Redraw the Reading Room or archive in the current buffer from the database.
 The buffer's point and that of every window showing it stay on the
 same article or feed, as found by `elfeed-calm--line-finder', and each
 window keeps that line on its screen row."
@@ -220,16 +318,17 @@ window keeps that line on its screen row."
                           collect (with-selected-window window
                                     (list window (elfeed-calm--line-finder)
                                           (elfeed-calm--row (pos-bol))))))
-         (inhibit-read-only t)
-         (groups (elfeed-calm-groups)))
-    (setq elfeed-calm--groups groups)
+         (inhibit-read-only t))
     (erase-buffer)
-    (insert (propertize "Reading Room" 'face 'elfeed-calm-title) "\n")
-    (unless groups
-      (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
-    (dolist (group groups)
-      (insert "\n")
-      (elfeed-calm--insert-group group))
+    (if (derived-mode-p 'elfeed-calm-archive-mode)
+        (elfeed-calm--draw-archive)
+      (setq elfeed-calm--groups (elfeed-calm-groups))
+      (insert (propertize "Reading Room" 'face 'elfeed-calm-title) "\n")
+      (unless elfeed-calm--groups
+        (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
+      (dolist (group elfeed-calm--groups)
+        (insert "\n")
+        (elfeed-calm--insert-group group)))
     ;; Selecting a window moves the buffer's point, so it goes last.
     (pcase-dolist (`(,window ,finder ,row) places)
       (with-selected-window window
@@ -238,7 +337,7 @@ window keeps that line on its screen row."
     (goto-char (funcall finder))))
 
 (defun elfeed-calm--dim (&optional entries unread)
-  "Dim the lines of read articles in every Reading Room, undim the rest.
+  "Dim read articles' lines in every Reading Room and archive, undim the rest.
 Elfeed runs its tag hooks before it changes tags: ENTRIES are about to
 be marked unread if UNREAD is non-nil, or read otherwise.  The cost
 grows with the number of ENTRIES plus that of article lines."
@@ -265,12 +364,12 @@ grows with the number of ENTRIES plus that of article lines."
                 (forward-line 1)))))))))
 
 (defun elfeed-calm--tag-hook (entries tags)
-  "Undim ENTRIES in every Reading Room if TAGS has `unread'."
+  "Undim ENTRIES in every Reading Room and archive if TAGS has `unread'."
   (when (memq 'unread tags)
     (elfeed-calm--dim entries t)))
 
 (defun elfeed-calm--untag-hook (entries tags)
-  "Dim ENTRIES in every Reading Room if TAGS has `unread'."
+  "Dim ENTRIES in every Reading Room and archive if TAGS has `unread'."
   (when (memq 'unread tags)
     (elfeed-calm--dim entries)))
 
@@ -291,7 +390,7 @@ grows with the number of ENTRIES plus that of article lines."
   "<backtab>" #'elfeed-calm-toggle-all-feeds)
 
 (define-derived-mode elfeed-calm-mode special-mode "Elfeed-Calm"
-  "Major mode for the Elfeed Reading Room.
+  "Major mode for the Elfeed Reading Room, and parent of the archive's.
 Each heading line carries its feed ID in the `elfeed-calm-feed-id'
 text property, and each article line its entry ID in the
 `elfeed-calm-entry-id' text property.  A folded feed's article lines
@@ -309,6 +408,30 @@ and `elfeed-db-update-hook' dim or undim article lines in place.
   (add-hook 'elfeed-tag-hook #'elfeed-calm--tag-hook)
   (add-hook 'elfeed-untag-hook #'elfeed-calm--untag-hook)
   (add-hook 'elfeed-db-update-hook #'elfeed-calm--dim))
+
+(defvar-keymap elfeed-calm-archive-mode-map
+  :doc "Keymap for `elfeed-calm-archive-mode'.
+Its parent is `elfeed-calm-mode-map'.  The feed keys move by month
+instead, and the folding and feed completion keys do nothing."
+  "/" #'elfeed-calm-archive-search
+  "<remap> <elfeed-calm-next-feed>" #'elfeed-calm-next-month
+  "<remap> <elfeed-calm-previous-feed>" #'elfeed-calm-previous-month
+  "<remap> <elfeed-calm-jump-to-feed>" #'undefined
+  "<remap> <elfeed-calm-toggle-feed>" #'undefined
+  "<remap> <elfeed-calm-toggle-all-feeds>" #'undefined
+  "<remap> <quit-window>" #'elfeed-calm-archive-quit)
+
+(define-derived-mode elfeed-calm-archive-mode elfeed-calm-mode
+  "Elfeed-Calm-Archive"
+  "Major mode for a feed's archive, opened from its Reading Room heading.
+The archive lists the feed's locally stored entries that match its
+filter, newest first, under a heading per month.  It shows
+`elfeed-calm-archive-page-size' articles at first and more on request.
+Articles behave as in the Reading Room.  Each month heading carries
+the `elfeed-calm-month' text property, and the line of older articles
+the `elfeed-calm-more' text property.
+
+\\{elfeed-calm-archive-mode-map}")
 
 (declare-function evil-define-key* "evil-core")
 
@@ -331,7 +454,10 @@ and `elfeed-db-update-hook' dim or undim article lines in place.
     "gr" #'revert-buffer
     "q" #'quit-window
     "ZZ" #'quit-window
-    "ZQ" #'quit-window))
+    "ZQ" #'quit-window)
+  ;; In an archive / stays evil's search.
+  (evil-define-key* 'normal elfeed-calm-archive-mode-map
+    "s" #'elfeed-calm-archive-search))
 
 (defun elfeed-calm--find (property value)
   "Return the start of the first text with PROPERTY `equal' to VALUE, or nil."
@@ -349,11 +475,21 @@ Return the new position."
    (or (save-excursion
          (forward-line 0)
          (cl-loop while (zerop (forward-line direction))
+                  ;; Moving onto an archive's line of older articles
+                  ;; shows them, so that walking never stops there.
+                  when (and (> direction 0)
+                            (get-text-property (point) 'elfeed-calm-more))
+                  do (let ((inhibit-read-only t))
+                       (delete-region (point) (point-max))
+                       (save-excursion
+                         (elfeed-calm--insert-articles
+                          elfeed-calm-archive-page-size)))
                   when (get-text-property (point) property) return (point)))
        (user-error "No %s %s" (if (> direction 0) "next" "previous") noun))))
 
 (defun elfeed-calm-next-article ()
-  "Move to the next article, across feeds."
+  "Move to the next article, across feeds.
+In an archive, past the last article shown, show the next ones."
   (interactive nil elfeed-calm-mode)
   (elfeed-calm--goto 'elfeed-calm-entry-id 1 "article"))
 
@@ -371,6 +507,16 @@ Return the new position."
   "Move to the previous feed's heading."
   (interactive nil elfeed-calm-mode)
   (elfeed-calm--goto 'elfeed-calm-feed-id -1 "feed"))
+
+(defun elfeed-calm-next-month ()
+  "Move to the next month's heading in an archive."
+  (interactive nil elfeed-calm-archive-mode)
+  (elfeed-calm--goto 'elfeed-calm-month 1 "month"))
+
+(defun elfeed-calm-previous-month ()
+  "Move to the previous month's heading in an archive."
+  (interactive nil elfeed-calm-archive-mode)
+  (elfeed-calm--goto 'elfeed-calm-month -1 "month"))
 
 (defun elfeed-calm-jump-to-feed (feed-id)
   "Move to the heading of the feed with FEED-ID.
@@ -430,16 +576,22 @@ the window, so that nothing moves but the lines folded or unfolded."
         (elfeed-calm--insert-group group)))
     (elfeed-calm--scroll row)))
 
+(defun elfeed-calm--line-group ()
+  "Return the group of the feed whose heading or article is on this line.
+Signal a `user-error' if there is none or it has no articles."
+  (let* ((id (or (elfeed-calm--line-feed) (user-error "No feed on this line")))
+         (group (cl-find id elfeed-calm--groups
+                         :key #'elfeed-calm-group-feed-id :test #'equal)))
+    (unless (elfeed-calm-group-entries group)
+      (user-error "This feed has no articles"))
+    group))
+
 (defun elfeed-calm-toggle-feed ()
   "Fold or unfold the feed whose heading or article is on this line.
 Folding hides the feed's articles and leaves its heading, where point
 moves if it was on one of them."
   (interactive nil elfeed-calm-mode)
-  (let ((id (or (elfeed-calm--line-feed) (user-error "No feed on this line"))))
-    (unless (elfeed-calm-group-entries
-             (cl-find id elfeed-calm--groups :key #'elfeed-calm-group-feed-id
-                      :test #'equal))
-      (user-error "This feed has no articles"))
+  (let ((id (elfeed-calm-group-feed-id (elfeed-calm--line-group))))
     (elfeed-calm--refold (if (member id elfeed-calm--folded)
                              (remove id elfeed-calm--folded)
                            (cons id elfeed-calm--folded)))))
@@ -464,11 +616,32 @@ If point is on an article, it moves to the article's feed heading."
 (defun elfeed-calm-open ()
   "Open the article on this line with `elfeed-show-entry' and mark it read.
 In the article, Elfeed's next and previous commands walk the articles
-of the Reading Room, and quitting returns here."
+of this view, and quitting returns here.
+
+On a feed's heading, open the feed's archive in this window instead,
+from its first page and without a filter.  On an archive's line of
+older articles, show the next ones and move to the first of them."
   (interactive nil elfeed-calm-mode)
-  (let ((entry (elfeed-calm--entry)))
-    (elfeed-untag entry 'unread)
-    (elfeed-calm--show entry (current-buffer) (selected-window))))
+  (cond
+   ((get-text-property (pos-bol) 'elfeed-calm-feed-id)
+    (let ((group (elfeed-calm--line-group))
+          (room (current-buffer))
+          (window (selected-window))
+          (row (elfeed-calm--row (pos-bol))))
+      (switch-to-buffer "*elfeed-calm-archive*")
+      (elfeed-calm-archive-mode)
+      (setq elfeed-calm--feed group
+            elfeed-calm--heading-row row
+            elfeed-calm--room room
+            elfeed-calm--window window)
+      (elfeed-calm-archive-search "")))
+   ((get-text-property (pos-bol) 'elfeed-calm-more)
+    (forward-line -1)
+    (elfeed-calm-next-article))
+   (t
+    (let ((entry (elfeed-calm--entry)))
+      (elfeed-untag entry 'unread)
+      (elfeed-calm--show entry (current-buffer) (selected-window))))))
 
 (defun elfeed-calm-preview ()
   "Show the article on this line in another window, leaving it unread.
@@ -498,21 +671,14 @@ With prefix argument SECONDARY, use `browse-url-secondary-browser-function'."
         (elfeed-untag entry 'unread)
       (elfeed-tag entry 'unread))))
 
-;; Articles opened from the Reading Room
-
-(defvar-local elfeed-calm--room nil
-  "In an article opened from a Reading Room, that Reading Room's buffer.")
-
-(defvar-local elfeed-calm--window nil
-  "In an article opened from a Reading Room, the window it was opened from.")
+;; Articles opened from the Reading Room or an archive
 
 (define-minor-mode elfeed-calm-article-mode
-  "Minor mode for an Elfeed article opened from the Reading Room.
+  "Minor mode for an Elfeed article opened from the Reading Room or an archive.
 It takes over Elfeed's article commands on whatever keys they are:
 `elfeed-show-next' and `elfeed-show-prev', and the scrolling commands
-that call them, walk the articles of the Reading Room instead of the
-search buffer, and `quit-window' and `kill-current-buffer' return to
-the Reading Room.
+that call them, walk the articles of that view instead of the search
+buffer, and `quit-window' and `kill-current-buffer' return to it.
 
 `elfeed-show-entry' turns the mode off by resetting the major mode, so
 an article opened from elsewhere in the same buffer is unaffected."
@@ -530,7 +696,8 @@ an article opened from elsewhere in the same buffer is unaffected."
 (defun elfeed-calm--show (entry room window &optional switch)
   "Show ENTRY with `elfeed-show-entry', displaying it with SWITCH.
 SWITCH defaults to `elfeed-show-entry-switch'.  The article walks the
-Reading Room ROOM and returns to WINDOW; see `elfeed-calm-article-mode'."
+Reading Room or archive ROOM and returns to WINDOW; see
+`elfeed-calm-article-mode'."
   (let* ((switch (or switch elfeed-show-entry-switch))
          (elfeed-show-entry-switch
           (lambda (buffer)
@@ -544,17 +711,18 @@ Reading Room ROOM and returns to WINDOW; see `elfeed-calm-article-mode'."
 (defun elfeed-calm--entry-line (entry)
   "Return the start of ENTRY's line, or else of its feed's heading.
 ENTRY has no line while its feed is folded, or once a redraw no longer
-lists it among its feed's latest articles.  Return nil if neither is
-in the current buffer."
+lists it among its feed's latest articles or its archive's articles.
+Return nil if neither is in the current buffer."
   (or (elfeed-calm--find 'elfeed-calm-entry-id (elfeed-entry-id entry))
       (elfeed-calm--find 'elfeed-calm-feed-id (elfeed-entry-feed-id entry))))
 
 (defun elfeed-calm--article-step (direction)
-  "Open the Reading Room's article after the shown one and mark it read.
+  "Open the view's article after the shown one and mark it read.
+The view is the Reading Room or archive the article was opened from.
 With DIRECTION -1 instead of 1, open the one before it.  If the shown
 article has no line, because its feed is folded or it is no longer
-listed, go on from its feed's heading.  The Reading Room's point
-follows."
+listed, go on from its feed's heading, or in an archive from the
+view's point.  The view's point follows."
   (let ((entry elfeed-show-entry)
         (room elfeed-calm--room)
         (window elfeed-calm--window))
@@ -572,17 +740,17 @@ follows."
     (elfeed-calm--show entry room window)))
 
 (defun elfeed-calm-article-next ()
-  "Open the Reading Room's next article, across feeds, and mark it read."
+  "Open the view's next article, across feeds or months, and mark it read."
   (interactive nil elfeed-calm-article-mode)
   (elfeed-calm--article-step 1))
 
 (defun elfeed-calm-article-previous ()
-  "Open the Reading Room's previous article, across feeds, and mark it read."
+  "Open the view's previous article, across feeds or months; mark it read."
   (interactive nil elfeed-calm-article-mode)
   (elfeed-calm--article-step -1))
 
 (defun elfeed-calm-article-scroll-up-or-next ()
-  "Scroll the article up, or at its end open the Reading Room's next one."
+  "Scroll the article up, or at its end open the view's next one."
   (interactive nil elfeed-calm-article-mode)
   (condition-case nil
       (scroll-up-command)
@@ -596,29 +764,72 @@ follows."
     (error (elfeed-calm-article-previous)
            (goto-char (point-max)))))
 
-(defun elfeed-calm-article-quit (&optional kill)
-  "Quit the article with `quit-window' and return to the Reading Room.
-Select the window the article was opened from, show the Reading Room
-there and move to the line of this article, or to its feed's heading
-if it has no line, unless point is on that line already.  With
-prefix argument KILL, kill the article's buffer."
-  (interactive "P" elfeed-calm-article-mode)
-  (let ((entry elfeed-show-entry)
-        (room elfeed-calm--room)
+(defun elfeed-calm--return (find &optional kill)
+  "Quit this buffer with `quit-window' and return to the view it came from.
+Select the window it was opened from, show the view there and move to
+the line that FIND, called there, returns the start of, unless point
+is on that line already or FIND returns nil.  Without the view, just
+quit.  With KILL non-nil, kill this buffer."
+  (let ((room elfeed-calm--room)
         (window elfeed-calm--window))
     (quit-window kill)
     (when (buffer-live-p room)
       (when (window-live-p window)
         (select-window window))
       (switch-to-buffer room nil t)
-      (let ((pos (elfeed-calm--entry-line entry)))
+      (let ((pos (funcall find)))
         (when (and pos (/= pos (pos-bol)))
           (goto-char pos))))))
 
+(defun elfeed-calm-article-quit (&optional kill)
+  "Quit the article with `quit-window' and return to its view.
+Select the window the article was opened from, show the Reading Room
+or archive there and move to the line of this article, or to its
+feed's heading if it has no line, unless point is on that line
+already.  With prefix argument KILL, kill the article's buffer."
+  (interactive "P" elfeed-calm-article-mode)
+  (let ((entry elfeed-show-entry))
+    (elfeed-calm--return (lambda () (elfeed-calm--entry-line entry)) kill)))
+
 (defun elfeed-calm-article-kill ()
-  "Kill the article's buffer and return to the Reading Room."
+  "Kill the article's buffer and return to its view."
   (interactive nil elfeed-calm-article-mode)
   (elfeed-calm-article-quit t))
+
+;; Archive commands
+
+(defun elfeed-calm-archive-quit ()
+  "Quit the archive and return to the Reading Room it was opened from.
+Select the window it was opened from, show the Reading Room there and
+move to the feed's heading, on the screen row it was on.  Without the
+Reading Room, just quit."
+  (interactive nil elfeed-calm-archive-mode)
+  (let ((id (elfeed-calm-group-feed-id elfeed-calm--feed))
+        (row elfeed-calm--heading-row)
+        (room elfeed-calm--room))
+    (elfeed-calm--return
+     (lambda () (elfeed-calm--find 'elfeed-calm-feed-id id)))
+    (when (eq (current-buffer) room)
+      (elfeed-calm--scroll row))))
+
+(defun elfeed-calm-archive-search (filter)
+  "Show only the archive's articles that match the Elfeed search FILTER.
+Search the feed's whole local history, as of now, and show the first
+page of matches with point at the top of every window showing the
+archive.  An empty FILTER shows every article again.  Interactively,
+read FILTER in the minibuffer, starting from the current one.  The
+Elfeed search buffer and its filter stay as they are."
+  (interactive
+   (list (read-string "Filter: " (unless (equal elfeed-calm--filter "")
+                                   (concat elfeed-calm--filter " "))
+                      'elfeed-search-filter-history))
+   elfeed-calm-archive-mode)
+  (setq elfeed-calm--filter (string-trim filter)
+        elfeed-calm--shown 0)
+  ;; Emptied, the buffer leaves `elfeed-calm--redraw' no line to find.
+  (let ((inhibit-read-only t))
+    (erase-buffer))
+  (elfeed-calm--redraw))
 
 ;;;###autoload
 (defun elfeed-calm ()
