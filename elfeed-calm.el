@@ -29,6 +29,16 @@
 ;; the Reading Room, Elfeed's next and previous commands follow the
 ;; Reading Room, and quitting returns to it.
 ;;
+;; Every feed has a tier: Favorites, Regular, Casual or Library.  A
+;; feed is Regular until M-x elfeed-calm-set-tier puts it in another
+;; tier, stored in the feed's Elfeed metadata under :elfeed-calm-tier,
+;; which Elfeed saves with its database.  Once any listed feed is not
+;; Regular, the Reading Room splits into sections, Favorites, Regular
+;; and Casual, each under a heading and in recency order of its own.  A
+;; Casual feed shows only its newest article.  Library feeds are not
+;; listed; M-x elfeed-calm-set-tier away from any feed reads one among
+;; all subscriptions, Library ones included, to bring it back.
+;;
 ;; RET on a feed's heading opens its archive: every stored article of
 ;; the feed, newest first under a heading per month, shown a page of
 ;; `elfeed-calm-archive-page-size' articles at a time.  / narrows it
@@ -83,19 +93,31 @@
 (defface elfeed-calm-read-article '((t :inherit shadow))
   "Face for the title of a read article in the Reading Room.")
 
+(defface elfeed-calm-section-heading '((t :inherit (shadow bold)))
+  "Face for the heading of a tier's section in the Reading Room.")
+
+(defconst elfeed-calm--tiers
+  '(("Favorites" . favorites) ("Regular") ("Casual" . casual)
+    ("Library" . library))
+  "The feed tiers by name, in Reading Room order, with their stored symbol.
+A feed's tier is stored in its `elfeed-meta' under :elfeed-calm-tier.
+Regular, the default, is stored as no tier at all, nil.")
+
 (cl-defstruct (elfeed-calm-group (:constructor elfeed-calm-group-create)
                                  (:copier nil))
   "One subscribed feed as shown in the Reading Room.
-FEED-ID is the Elfeed feed ID, TITLE the display title and DATE the
+FEED-ID is the Elfeed feed ID, TITLE the display title, TIER the
+feed's tier as stored, see `elfeed-calm--tiers', and DATE the
 publication time of the feed's newest entry, or nil without entries.
 ENTRIES are the feed's newest `elfeed-calm-articles-per-feed' entries,
-newest first."
-  feed-id title date entries)
+or its newest entry if it is Casual, newest first."
+  feed-id title tier date entries)
 
 (defun elfeed-calm-groups ()
   "Return a group for every subscribed feed, in Reading Room order.
-Feeds with entries come first, the newest latest entry first; feeds
-without entries follow.  Ties are broken by feed ID.
+Favorites come first, then Regular, Casual and Library feeds.  Within
+each tier, feeds with entries come first, the newest latest entry
+first; feeds without entries follow.  Ties are broken by feed ID.
 
 A URL in `elfeed-feeds' with a scheme like fever+https is an
 elfeed-protocol account, not a feed.  Its feeds are those with stored
@@ -103,11 +125,19 @@ entries whose feed ID is ACCOUNT::FEED-URL."
   ;; GROUPS maps a feed ID to its group, or to nil when the feed's
   ;; entries belong to no subscription.
   (let ((groups (make-hash-table :test #'equal))
+        (create (lambda (id)
+                  (let ((feed (elfeed-db-get-feed id)))
+                    (elfeed-calm-group-create
+                     :feed-id id
+                     :title (or (elfeed-meta feed :title)
+                                (elfeed-feed-title feed)
+                                id)
+                     :tier (elfeed-meta feed :elfeed-calm-tier)))))
         accounts)
     (dolist (url (elfeed-feed-list t))
       (if (string-match-p "\\`[^:+]+\\+[^:+]+:" url)
           (push url accounts)
-        (puthash url (elfeed-calm-group-create :feed-id url) groups)))
+        (puthash url (funcall create url) groups)))
     ;; Visit newest first, so the first entry seen per feed is its newest.
     (elfeed-db-visit (entry)
       (let* ((id (elfeed-entry-feed-id entry))
@@ -116,29 +146,28 @@ entries whose feed ID is ACCOUNT::FEED-URL."
           (setq group (puthash id
                                (when (member (car (split-string id "::"))
                                              accounts)
-                                 (elfeed-calm-group-create :feed-id id))
+                                 (funcall create id))
                                groups)))
         (when group
           (cl-callf or (elfeed-calm-group-date group) (elfeed-entry-date entry))
           (when (< (length (elfeed-calm-group-entries group))
-                   elfeed-calm-articles-per-feed)
+                   (if (eq (elfeed-calm-group-tier group) 'casual)
+                       1
+                     elfeed-calm-articles-per-feed))
             (cl-callf append (elfeed-calm-group-entries group) (list entry))))))
-    (let ((groups
-           (cl-loop for group being the hash-values of groups
-                    when group
-                    do (let* ((id (elfeed-calm-group-feed-id group))
-                              (feed (elfeed-db-get-feed id)))
-                         (setf (elfeed-calm-group-title group)
-                               (or (elfeed-meta feed :title)
-                                   (elfeed-feed-title feed)
-                                   id)))
-                    and collect group))
+    (let ((groups (cl-loop for group being the hash-values of groups
+                           when group collect group))
           (key (lambda (group) (or (elfeed-calm-group-date group) -1.0e+INF))))
-      (sort groups (lambda (a b)
-                     (if (= (funcall key a) (funcall key b))
-                         (string< (elfeed-calm-group-feed-id a)
-                                  (elfeed-calm-group-feed-id b))
-                       (> (funcall key a) (funcall key b))))))))
+      ;; Within a tier, feeds stay in recency order.
+      (cl-stable-sort (sort groups
+                            (lambda (a b)
+                              (if (= (funcall key a) (funcall key b))
+                                  (string< (elfeed-calm-group-feed-id a)
+                                           (elfeed-calm-group-feed-id b))
+                                (> (funcall key a) (funcall key b)))))
+                      #'< :key (lambda (group)
+                                 (cl-position (elfeed-calm-group-tier group)
+                                              elfeed-calm--tiers :key #'cdr))))))
 
 (defun elfeed-calm--heading (group folded)
   "Return the heading line of GROUP, its age aligned to the right edge.
@@ -288,24 +317,27 @@ shown before that still matches, down to the last one shown."
 (defun elfeed-calm--line-finder ()
   "Return a function that finds point's line again after a redraw.
 The function returns the start of the line of the same article, month
-heading or line of older articles, or else of the same feed's heading;
-on a blank line, of the blank line above the heading that followed it;
-at the end of a buffer not empty, the end of the buffer; or else the
-first line."
+heading, section heading or line of older articles, or else of the
+same feed's heading; on a blank line, of the blank line above the
+feed or section heading that followed it; at the end of a buffer not
+empty, the end of the buffer; or else the first line."
   (let ((end (and (eobp) (not (bobp))))
         (line (cl-loop for property in '(elfeed-calm-entry-id
-                                         elfeed-calm-month elfeed-calm-more)
+                                         elfeed-calm-month elfeed-calm-more
+                                         elfeed-calm-section)
                        for value = (get-text-property (pos-bol) property)
                        when value return (list property value)))
         (feed-id (elfeed-calm--line-feed))
-        (next-id (get-text-property (pos-bol 2) 'elfeed-calm-feed-id)))
+        (next (cl-loop for property in '(elfeed-calm-feed-id
+                                         elfeed-calm-section)
+                       for value = (get-text-property (pos-bol 2) property)
+                       when value return (list property value))))
     (lambda ()
       (or (cond (end (point-max))
                 ((and line (apply #'elfeed-calm--find line)))
                 (feed-id (elfeed-calm--find 'elfeed-calm-feed-id feed-id))
-                (next-id (when-let* ((heading (elfeed-calm--find
-                                               'elfeed-calm-feed-id next-id)))
-                           (1- heading))))
+                (next (when-let* ((heading (apply #'elfeed-calm--find next)))
+                        (1- heading))))
           (point-min)))))
 
 (defun elfeed-calm--redraw (&rest _)
@@ -322,13 +354,26 @@ window keeps that line on its screen row."
     (erase-buffer)
     (if (derived-mode-p 'elfeed-calm-archive-mode)
         (elfeed-calm--draw-archive)
-      (setq elfeed-calm--groups (elfeed-calm-groups))
-      (insert (propertize "Reading Room" 'face 'elfeed-calm-title) "\n")
-      (unless elfeed-calm--groups
-        (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
-      (dolist (group elfeed-calm--groups)
-        (insert "\n")
-        (elfeed-calm--insert-group group)))
+      (let* ((groups (elfeed-calm-groups))
+             (listed (cl-remove 'library groups :key #'elfeed-calm-group-tier))
+             ;; Without tiers every feed is in SECTION: no section headings.
+             (section (and (cl-some #'elfeed-calm-group-tier listed) 'none)))
+        (setq elfeed-calm--groups listed)
+        (insert (propertize "Reading Room" 'face 'elfeed-calm-title) "\n")
+        (cond ((null groups)
+               (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
+              ((null listed)
+               (insert "\nEvery subscription is in the Library.  "
+                       "Bring one back with M-x elfeed-calm-set-tier.\n")))
+        (dolist (group listed)
+          (unless (eq (elfeed-calm-group-tier group) section)
+            (setq section (elfeed-calm-group-tier group))
+            (let ((name (car (rassq section elfeed-calm--tiers))))
+              (insert "\n" (propertize name 'face 'elfeed-calm-section-heading
+                                       'elfeed-calm-section name)
+                      "\n")))
+          (insert "\n")
+          (elfeed-calm--insert-group group))))
     ;; Selecting a window moves the buffer's point, so it goes last.
     (pcase-dolist (`(,window ,finder ,row) places)
       (with-selected-window window
@@ -518,23 +563,28 @@ In an archive, past the last article shown, show the next ones."
   (interactive nil elfeed-calm-archive-mode)
   (elfeed-calm--goto 'elfeed-calm-month -1 "month"))
 
+(defun elfeed-calm--read-feed (groups)
+  "Read the title of a feed among GROUPS with completion; return its group.
+Feeds sharing a title are told apart by their feed IDs."
+  (let* ((titles (mapcar #'elfeed-calm-group-title groups))
+         (feeds (cl-loop for group in groups
+                         for title in titles
+                         for id = (elfeed-calm-group-feed-id group)
+                         collect (cons (if (> (cl-count title titles
+                                                        :test #'equal)
+                                              1)
+                                           (format "%s (%s)" title id)
+                                         title)
+                                       group))))
+    (or (cdr (assoc (completing-read "Feed: " feeds nil t) feeds))
+        (user-error "No such feed"))))
+
 (defun elfeed-calm-jump-to-feed (feed-id)
   "Move to the heading of the feed with FEED-ID.
 Interactively, read the title of a feed in the Reading Room with
 completion.  Feeds sharing a title are told apart by their feed IDs."
   (interactive
-   (let* ((titles (mapcar #'elfeed-calm-group-title elfeed-calm--groups))
-          (feeds (cl-loop for group in elfeed-calm--groups
-                          for title in titles
-                          for id = (elfeed-calm-group-feed-id group)
-                          collect (cons (if (> (cl-count title titles
-                                                         :test #'equal)
-                                               1)
-                                            (format "%s (%s)" title id)
-                                          title)
-                                        id))))
-     (list (or (cdr (assoc (completing-read "Feed: " feeds nil t) feeds))
-               (user-error "No such feed"))))
+   (list (elfeed-calm-group-feed-id (elfeed-calm--read-feed elfeed-calm--groups)))
    elfeed-calm-mode)
   (goto-char (elfeed-calm--find 'elfeed-calm-feed-id feed-id)))
 
@@ -670,6 +720,45 @@ With prefix argument SECONDARY, use `browse-url-secondary-browser-function'."
     (if (elfeed-tagged-p 'unread entry)
         (elfeed-untag entry 'unread)
       (elfeed-tag entry 'unread))))
+
+(defun elfeed-calm-set-tier (feed-id tier)
+  "Put the feed with FEED-ID in TIER and redraw the Reading Room.
+TIER is the symbol of a tier in `elfeed-calm--tiers', nil for Regular.
+It is stored in the feed's `elfeed-meta' under :elfeed-calm-tier, part
+of the database index that Elfeed saves.  Point stays on its article
+or feed, as on \\<elfeed-calm-mode-map>\\[revert-buffer], on the same screen row.
+If the feed goes to the Library, point moves to the heading of the
+feed after it, or else of the one before it.
+
+Interactively, act on the feed whose heading or article is on this
+line, or else read any subscribed feed with completion, Library feeds
+included.  Then read the tier with completion, the feed's current tier
+being the default.  There are no tiers in an archive."
+  (interactive
+   (if (derived-mode-p 'elfeed-calm-archive-mode)
+       (user-error "Tiers are set in the Reading Room, not in an archive")
+     (let* ((group (if-let* ((id (elfeed-calm--line-feed)))
+                       (cl-find id elfeed-calm--groups
+                                :key #'elfeed-calm-group-feed-id :test #'equal)
+                     (elfeed-calm--read-feed (elfeed-calm-groups))))
+            (current (car (rassq (elfeed-calm-group-tier group)
+                                 elfeed-calm--tiers))))
+       (list (elfeed-calm-group-feed-id group)
+             (cdr (assoc (completing-read
+                          (format-prompt "Tier of %s" current
+                                         (elfeed-calm-group-title group))
+                          elfeed-calm--tiers nil t nil nil current)
+                         elfeed-calm--tiers)))))
+   elfeed-calm-mode)
+  (let ((row (elfeed-calm--row (pos-bol)))
+        (ids (mapcar #'elfeed-calm-group-feed-id elfeed-calm--groups)))
+    (when (and (eq tier 'library) (equal feed-id (elfeed-calm--line-feed)))
+      (when-let* ((next (or (cadr (member feed-id ids))
+                            (cadr (member feed-id (reverse ids))))))
+        (goto-char (elfeed-calm--find 'elfeed-calm-feed-id next))))
+    (setf (elfeed-meta (elfeed-db-get-feed feed-id) :elfeed-calm-tier) tier)
+    (elfeed-calm--redraw)
+    (elfeed-calm--scroll row)))
 
 ;; Articles opened from the Reading Room or an archive
 

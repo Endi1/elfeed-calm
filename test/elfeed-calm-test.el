@@ -1573,5 +1573,294 @@ return to the Reading Room."
             (should (equal (buffer-name) "*elfeed-calm-archive*"))))
       (evil-mode -1))))
 
+;;; Tiers
+
+(defun elfeed-calm-test--set-tier (keys)
+  "Run M-x elfeed-calm-set-tier and type KEYS at its prompts.
+Return the prompts the command showed."
+  (let* ((prompts nil)
+         (minibuffer-setup-hook
+          (cons (lambda () (push (minibuffer-prompt) prompts))
+                minibuffer-setup-hook)))
+    (execute-kbd-macro (kbd (concat "M-x elfeed-calm-set-tier RET " keys)))
+    (cdr (nreverse prompts))))
+
+(ert-deftest elfeed-calm-test-tiers-split-into-sections ()
+  "Tiers set from a heading or an article split the Reading Room.
+Favorites, Regular and Casual each start under a heading, recency
+order within each, a Casual feed showing one article and a Library
+feed nowhere, not even in j.  A section without feeds has no heading.
+The tier prompt names the feed and defaults to its current tier.
+Away from any feed the command reads a feed among all subscriptions,
+which brings a Library feed back, and leaves point where it is.  With
+every feed Regular again the view is the tierless one."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (should (equal (elfeed-calm-test--set-tier "Cas TAB RET")
+                   '("Tier of Served Journal (default Regular): ")))
+    (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+    (elfeed-calm-test--set-tier "Favorites RET")
+    (elfeed-calm-test--goto "  https://quiet.example/feed")
+    (elfeed-calm-test--set-tier "Casual RET")
+    (goto-char (point-min))
+    (elfeed-calm-test--set-tier "Prolific TAB RET Library RET")
+    (should (bobp))
+    (should (equal (elfeed-calm-test--view) "Reading Room
+
+Favorites
+
+▾ Dormant Diary  1y
+  Dormant Diary post 1
+  Dormant Diary post 2
+  Dormant Diary post 3
+
+Regular
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  Weekly Notes post 2
+  Weekly Notes post 3
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+▾ Served Blog  30d
+  Served Blog post 1
+  Served Blog post 2
+
+  https://silent.example/feed
+
+Casual
+
+▾ Served Journal  1d
+  Served Journal post 1
+
+  https://quiet.example/feed
+"))
+    (let ((minibuffer-message-timeout 0))
+      (execute-kbd-macro (kbd "j Prolific RET C-g")))
+    (should (bobp))
+    (should (equal (elfeed-calm-test--set-tier "Dormant TAB RET RET")
+                   '("Feed: " "Tier of Dormant Diary (default Favorites): ")))
+    (should (string-prefix-p "Reading Room\n\nFavorites\n\n▾ Dormant Diary  1y\n"
+                             (elfeed-calm-test--view)))
+    (elfeed-calm-test--set-tier "Prolific TAB RET Regular RET")
+    (elfeed-calm-test--set-tier "Dormant TAB RET Regular RET")
+    (elfeed-calm-test--set-tier "Served SPC J TAB RET Regular RET")
+    (elfeed-calm-test--set-tier "https://q TAB RET Regular RET")
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))))
+
+(ert-deftest elfeed-calm-test-tiers-belong-to-feed-ids ()
+  "Each feed ID has its own tier, saved with Elfeed's database.
+Of two feeds sharing a title, the second alone becomes a Favorite, and
+a feed of an elfeed-protocol account is Casual on its own.  The tiers
+survive Elfeed saving and reloading its database.  A subscription
+added later is Regular at the next g."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  https://beta.example/feed/post-2")
+    (elfeed-calm-test--set-tier "Favorites RET")
+    (elfeed-calm-test--goto "▾ Served Blog  30d")
+    (elfeed-calm-test--set-tier "Casual RET")
+    (let ((view "Reading Room
+
+Favorites
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+Regular
+
+▾ Prolific Daily  3h
+  Prolific Daily post 1
+  Prolific Daily post 2
+  Prolific Daily post 3
+
+▾ Served Journal  1d
+  Served Journal post 1
+  Served Journal post 2
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  Weekly Notes post 2
+  Weekly Notes post 3
+
+▾ Dormant Diary  1y
+  Dormant Diary post 1
+  Dormant Diary post 2
+  Dormant Diary post 3
+
+  https://quiet.example/feed
+
+  https://silent.example/feed
+
+Casual
+
+▾ Served Blog  30d
+  Served Blog post 1
+"))
+      (should (equal (elfeed-calm-test--view) view))
+      (elfeed-db-save)
+      (kill-buffer "*elfeed-calm*")
+      (setq elfeed-db nil elfeed-db-feeds nil elfeed-db-entries nil
+            elfeed-db-index nil)
+      (elfeed-db-load)
+      (call-interactively #'elfeed-calm)
+      (should (equal (elfeed-calm-test--view) view)))
+    (push "https://new.example/feed" elfeed-feeds)
+    (elfeed-calm-test--add-feed "https://new.example/feed" "New Voice" '(0.5))
+    (execute-kbd-macro (kbd "g"))
+    (should (string-search "Regular
+
+▾ Prolific Daily  3h
+  Prolific Daily post 1
+  Prolific Daily post 2
+  Prolific Daily post 3
+
+▾ New Voice  12h
+  New Voice post 1
+
+▾ Served Journal  1d
+" (elfeed-calm-test--view)))))
+
+(ert-deftest elfeed-calm-test-set-tier-keeps-place ()
+  "Setting a tier keeps point on its article or feed, on the same row.
+An article no longer listed gives way to its feed's heading, and a
+folded feed stays folded.  A feed sent to the Library leaves point on
+the heading of the feed after it, or before it if none follows."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (cl-flet ((set-tier (line tier)
+                (elfeed-calm-test--goto line)
+                (set-window-start nil (pos-bol -2))
+                (elfeed-calm-test--set-tier (concat tier " RET"))
+                (should (= (count-lines (window-start) (pos-bol)) 3))))
+      (set-tier "  Weekly Notes post 2" "Favorites")
+      (should (equal (elfeed-calm-test--line) "  Weekly Notes post 2"))
+      (set-tier "  Dormant Diary post 3" "Casual")
+      (should (equal (elfeed-calm-test--line) "▾ Dormant Diary  1y"))
+      (elfeed-calm-test--goto "▾ Served Blog  30d")
+      (execute-kbd-macro (kbd "TAB"))
+      (set-tier "▸ Served Blog  30d" "Favorites")
+      (should (equal (elfeed-calm-test--line) "▸ Served Blog  30d"))
+      (set-tier "  Served Journal post 2" "Library")
+      (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                     "https://beta.example/feed"))
+      (set-tier "  Dormant Diary post 1" "Library")
+      (should (equal (elfeed-calm-test--line) "  https://silent.example/feed"))
+      (should (equal (elfeed-calm-test--view) "Reading Room
+
+Favorites
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  Weekly Notes post 2
+  Weekly Notes post 3
+
+▸ Served Blog  30d
+
+Regular
+
+▾ Prolific Daily  3h
+  Prolific Daily post 1
+  Prolific Daily post 2
+  Prolific Daily post 3
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+  https://quiet.example/feed
+
+  https://silent.example/feed
+")))))
+
+(ert-deftest elfeed-calm-test-section-headings ()
+  "Section headings have their own face and hold no feed or article.
+n, p, N and P pass over them, folding and RET there say there is no
+feed or article, and g keeps point on one, or on the blank line
+above it.  A tier set from Lisp shows at the next g."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+    (elfeed-calm-test--set-tier "Favorites RET")
+    (should (equal (seq-take (elfeed-calm-test--runs 'face) 3)
+                   '(("Reading Room" . elfeed-calm-title)
+                     ("Favorites" . elfeed-calm-section-heading)
+                     ("Dormant Diary" . elfeed-calm-feed-heading))))
+    (should (eq (face-attribute 'elfeed-calm-section-heading :foreground)
+                'unspecified))
+    (should (equal (face-attribute 'elfeed-calm-section-heading :inherit)
+                   '(shadow bold)))
+    (elfeed-calm-test--goto "  Dormant Diary post 3")
+    (execute-kbd-macro (kbd "n"))
+    (should (equal (elfeed-calm-test--line) "  Prolific Daily post 1"))
+    (execute-kbd-macro (kbd "p"))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary post 3"))
+    (execute-kbd-macro (kbd "N"))
+    (should (equal (elfeed-calm-test--line) "▾ Prolific Daily  3h"))
+    (execute-kbd-macro (kbd "P"))
+    (should (equal (elfeed-calm-test--line) "▾ Dormant Diary  1y"))
+    (elfeed-calm-test--goto "Regular")
+    (should (equal (should-error (execute-kbd-macro (kbd "TAB")))
+                   '(user-error "No feed on this line")))
+    (should (equal (should-error (execute-kbd-macro (kbd "RET")))
+                   '(user-error "No article on this line")))
+    (setf (elfeed-meta (elfeed-db-get-feed "https://alpha.example/feed")
+                       :elfeed-calm-tier)
+          'favorites)
+    (should (string-prefix-p "Reading Room\n\nFavorites\n\n▾ Dormant Diary  1y\n"
+                             (elfeed-calm-test--view)))
+    (execute-kbd-macro (kbd "g"))
+    (should (equal (elfeed-calm-test--line) "Regular"))
+    (should (string-prefix-p "Reading Room\n\nFavorites\n\n▾ Weekly Notes  3d\n"
+                             (elfeed-calm-test--view)))
+    (forward-line -1)
+    (execute-kbd-macro (kbd "g"))
+    (should (equal (buffer-substring-no-properties (pos-bol) (pos-eol 2))
+                   "\nRegular"))))
+
+(ert-deftest elfeed-calm-test-casual-feed-elsewhere ()
+  "A Casual feed's archive has its whole history.
+Without Favorites, the Regular section still starts under its heading.
+An article walk from the Reading Room passes through the Casual feed's
+one article and stops there.  The tier command does nothing in an
+archive."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+    (elfeed-calm-test--set-tier "Casual RET")
+    (should (string-prefix-p "Reading Room\n\nRegular\n\n▾ Served Journal  1d\n"
+                             (elfeed-calm-test--view)))
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal (elfeed-calm-test--view)
+                   (elfeed-calm-test--prolific-archive 60)))
+    (should (equal (should-error (elfeed-calm-test--set-tier ""))
+                   '(user-error
+                     "Tiers are set in the Reading Room, not in an archive")))
+    (execute-kbd-macro (kbd "q"))
+    (elfeed-calm-test--goto "  https://silent.example/feed")
+    (execute-kbd-macro (kbd "p RET n"))
+    (should (string-prefix-p "Title: Prolific Daily post 1\n" (buffer-string)))
+    (should (equal (should-error (execute-kbd-macro (kbd "n")))
+                   '(user-error "No next article")))
+    (execute-kbd-macro (kbd "p"))
+    (should (string-prefix-p "Title: Dormant Diary post 3\n" (buffer-string)))))
+
+(ert-deftest elfeed-calm-test-all-in-library ()
+  "With every subscription in the Library the Reading Room says so."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-feeds '("https://alpha.example/feed")))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "▾ Weekly Notes  3d")
+      (elfeed-calm-test--set-tier "Library RET")
+      (should (equal (elfeed-calm-test--view) "Reading Room
+
+Every subscription is in the Library.  Bring one back with M-x elfeed-calm-set-tier.
+")))))
+
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here
