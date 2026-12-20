@@ -20,11 +20,11 @@
 ;; Move between articles with n and p, between feeds with N and P, or
 ;; jump to a feed with j.  RET opens an article in Elfeed's article
 ;; view and marks it read, SPC previews it without marking it, b opens
-;; its link in a browser and u toggles its unread tag.  TAB folds or
-;; unfolds the current feed, hiding its articles under its heading, and
-;; S-TAB folds every feed, or unfolds them all if all are folded.  Folds
-;; last as long as the buffer, across redraws, and article navigation
-;; skips folded feeds.  In evil's normal state the keys follow
+;; its link in a browser and u toggles its unread tag and moves to the
+;; next article.  TAB folds or unfolds the current feed, hiding its
+;; articles under its heading, and S-TAB folds every feed, or unfolds
+;; them all if all are folded.  Folds last as long as the buffer, across
+;; redraws, and article navigation skips folded feeds.  In evil's normal state the keys follow
 ;; evil-collection's conventions instead.  In an article opened from
 ;; the Reading Room, Elfeed's next and previous commands follow the
 ;; Reading Room, and quitting returns to it.
@@ -714,12 +714,15 @@ With prefix argument SECONDARY, use `browse-url-secondary-browser-function'."
       (elfeed-browse-url link secondary))))
 
 (defun elfeed-calm-toggle-unread ()
-  "Toggle the `unread' tag of the article on this line."
+  "Toggle the `unread' tag of the article on this line.
+Then move to the next article, if there is one."
   (interactive nil elfeed-calm-mode)
   (let ((entry (elfeed-calm--entry)))
     (if (elfeed-tagged-p 'unread entry)
         (elfeed-untag entry 'unread)
-      (elfeed-tag entry 'unread))))
+      (elfeed-tag entry 'unread))
+    (ignore-error user-error
+      (elfeed-calm--goto 'elfeed-calm-entry-id 1 "article"))))
 
 (defun elfeed-calm-set-tier (feed-id tier)
   "Put the feed with FEED-ID in TIER and redraw the Reading Room.

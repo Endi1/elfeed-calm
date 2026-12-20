@@ -69,7 +69,7 @@ it.
 | =RET=     | =RET=                 | Open the article and mark it read, or a heading's archive  |
 | =SPC=     | =g O=                 | Preview the article in another window, leaving it unread   |
 | =b=       | =g o=, =g x=          | Open the article's link with =browse-url= and mark it read |
-| =u=       | =u=                   | Toggle the article's =unread= tag                          |
+| =u=       | =u=                   | Toggle the article's =unread= tag, then go to the next one |
 | =TAB=     | =TAB=                 | Fold or unfold the current feed                            |
 | =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
 | =g=       | =g r=                 | Redraw from the database, keeping your place               |

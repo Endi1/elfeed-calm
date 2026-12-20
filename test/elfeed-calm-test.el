@@ -552,18 +552,27 @@ selected with point in place."
         (should (= (point) pos))))))
 
 (ert-deftest elfeed-calm-test-toggle-unread ()
-  "u toggles the article's unread tag, dimming it in place."
+  "u toggles the article's unread tag, dimming it in place, then moves on.
+Point goes to the next article, across feeds, and stays on the last."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
-    (let ((entry (elfeed-calm-test--goto "  Prolific Daily post 1"))
-          (pos (point)))
+    (let ((entry (elfeed-calm-test--goto "  Prolific Daily post 1")))
       (execute-kbd-macro (kbd "u"))
       (should (elfeed-tagged-p 'unread entry))
       (should-not (elfeed-calm-test--dimmed))
-      (execute-kbd-macro (kbd "u"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
+      (execute-kbd-macro (kbd "p u"))
       (should-not (elfeed-tagged-p 'unread entry))
       (should (equal (elfeed-calm-test--dimmed) '("Prolific Daily post 1")))
-      (should (= (point) pos)))))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2")))
+    (let ((entry (elfeed-calm-test--goto "  Prolific Daily post 3")))
+      (execute-kbd-macro (kbd "u"))
+      (should-not (elfeed-tagged-p 'unread entry))
+      (should (equal (elfeed-calm-test--line) "  Served Journal post 1")))
+    (let ((entry (elfeed-calm-test--goto "  Dormant Diary post 3")))
+      (execute-kbd-macro (kbd "u"))
+      (should-not (elfeed-tagged-p 'unread entry))
+      (should (equal (elfeed-calm-test--line) "  Dormant Diary post 3")))))
 
 (ert-deftest elfeed-calm-test-article-commands-on-other-keys ()
   "Elfeed's article commands are taken over on whatever keys they are.
@@ -1427,7 +1436,8 @@ the article last shown."
         (should (equal (elfeed-calm-test--dimmed "*elfeed-calm*")
                        '("Prolific Daily post 1" "Prolific Daily post 2"
                          "Prolific Daily post 3")))
-        (execute-kbd-macro (kbd "u"))
+        (should (equal (elfeed-calm-test--line) "  Prolific Daily post 4"))
+        (execute-kbd-macro (kbd "p u"))
         (elfeed-calm-test--goto "  Prolific Daily post 16")
         (execute-kbd-macro (kbd "RET n"))
         (should (string-prefix-p "Title: Prolific Daily post 17\n" (buffer-string)))
@@ -1543,7 +1553,8 @@ return to the Reading Room."
           (execute-kbd-macro (kbd "u"))
           (should (equal (elfeed-calm-test--dimmed "*elfeed-calm-archive*")
                          '("Prolific Daily post 1" "Prolific Daily post 26")))
-          (execute-kbd-macro (kbd "g j g o g j g x"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 27"))
+          (execute-kbd-macro (kbd "g o g j g x"))
           (should (equal urls '("https://prolific.example/feed/post-28"
                                 "https://prolific.example/feed/post-27")))
           (execute-kbd-macro (kbd "g j g O"))
