@@ -49,7 +49,7 @@ Customize them with =M-x customize-group RET elfeed-calm=:
 
 | Face                          | Used for                    | Inherits                        |
 |-------------------------------+-----------------------------+---------------------------------|
-| =elfeed-calm-title=           | the "Reading Room" title    | =bold=, at 1.2 times the height |
+| =elfeed-calm-title=           | the title of each view      | =bold=, at 1.2 times the height |
 | =elfeed-calm-feed-heading=    | feed titles                 | =bold=                          |
 | =elfeed-calm-age=             | the age on a feed's heading | =shadow=                        |
 | =elfeed-calm-read-article=    | titles of read articles     | =shadow=                        |
@@ -74,6 +74,7 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 | =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
 | =g=       |                       | Redraw from the database, keeping your place               |
 | =G=       | =g r=                 | Fetch every feed, then redraw when the fetch is done       |
+| =d=       | =d=                   | Open the directory of every subscription                   |
 | =q=       | =q=, =Z Z=, =Z Q=     | Quit                                                       |
 
 With [[https://github.com/emacs-evil/evil][evil]], the second column applies in normal state, which
@@ -233,16 +234,17 @@ its filter, and quitting returns to the archive.
 | =/=       | =s=                   | Filter the archive with an Elfeed search filter      |
 | =g=       |                       | Redraw from the database, keeping your place         |
 | =G=       | =g r=                 | Fetch every feed, then redraw when the fetch is done |
-| =q=       | =q=, =Z Z=, =Z Q=     | Return to the Reading Room                           |
+| =d=       | =d=                   | Open the directory of every subscription             |
+| =q=       | =q=, =Z Z=, =Z Q=     | Return to the Reading Room or directory              |
 
 Folding and =j= do nothing in the archive.  =g= re-reads the feed with
 the current filter and keeps point on its article, month heading or
 line of older articles, on the same row, showing at least a page and,
 if the last article shown still matches, everything down to it.  =q=
-returns to the window and Reading Room the archive was opened from,
-with point on the feed's heading on the row it was on, even if the
-Reading Room was refreshed meanwhile; if that Reading Room is gone,
-=q= just quits.
+returns to the window and Reading Room, or directory, the archive was
+opened from, with point on the feed's heading or line on the row it
+was on, even if that view was refreshed meanwhile; if it is gone, =q=
+just quits.
 
 ** Tiers
 
@@ -253,7 +255,7 @@ Every subscribed feed has one of four tiers:
 | Favorites | the first section, with the feed's latest articles        |
 | Regular   | the main section, with the feed's latest articles         |
 | Casual    | the last section, with only the feed's newest article     |
-| Library   | not listed; its archive and Elfeed's search still have it |
+| Library   | not listed; the directory, its archive and search have it |
 
 A feed is Regular until you choose otherwise, so feeds you subscribe
 to later start out Regular.  =M-x elfeed-calm-set-tier= sets the tier
@@ -261,7 +263,8 @@ of the feed whose heading or article point is on; anywhere else, such
 as the title line, it first asks for a feed among all subscriptions,
 Library ones included, which is how a Library feed comes back.  It then
 asks for the tier, offering the feed's current one as the default.
-The command has no key yet and is refused in an archive.
+In the [[*The directory][directory]] it acts on the feed on point's line, Library ones
+included.  The command has no key yet and is refused in an archive.
 
 While every listed feed is Regular, the Reading Room looks as
 described above, without sections.  Once any is not, it lists the
@@ -283,6 +286,43 @@ A tier is stored in the feed's Elfeed metadata under the key
 =:elfeed-calm-tier= (=favorites=, =casual= or =library=; a Regular feed
 stores none), so it belongs to each feed ID and is saved with Elfeed's
 database index, which Elfeed writes when Emacs exits.
+
+** The directory
+
+=d= (=M-x elfeed-calm-directory=), in the Reading Room, an archive or
+anywhere else, opens the directory in the selected window: one line
+per feed in =elfeed-feeds=, Library feeds included, however long ago
+it last published.  It is the stable place to find a writer.  Feeds
+come in the order of their titles, ignoring case, two feeds sharing a
+title by feed ID; a feed without a title shows, and sorts by, its feed
+ID.  Each line shows the feed's age as its Reading Room heading does.
+While every feed is Regular there are no sections; once any is not,
+the feeds are grouped under a heading per tier, Favorites, Regular,
+Casual and Library, and sorted by title within each.
+
+| Key       | Evil normal state     | Action in the directory                              |
+|-----------+-----------------------+------------------------------------------------------|
+| =n= / =p= | =g j= / =g k=         | Next / previous feed                                 |
+| =N= / =P= | =] ]= / =[ [=         | Next / previous tier heading                         |
+| =j=       | =J=                   | Jump to a feed, chosen with completion               |
+| =RET=     | =RET=                 | Open the feed's archive                              |
+| =g=       |                       | Redraw from the database, keeping your place         |
+| =G=       | =g r=                 | Fetch every feed, then redraw when the fetch is done |
+| =q=       | =q=, =Z Z=, =Z Q=     | Return to where =d= was pressed                      |
+
+Folding does nothing in the directory, and the article keys say there
+is no article on the line.  =j= offers every subscription, Library ones
+included.  Like the Reading Room, the directory stays as drawn while
+the database changes: new feeds and new titles appear at =g=, =G= or
+=d=, which keep point on its feed, wherever the new order puts it, on
+the same row.  =M-x elfeed-calm-set-tier= acts on the feed on point's
+line and redraws the directory at once, leaving point on the feed in
+its new tier, even one moved to the Library.
+
+The archive opened with =RET= returns to the directory on =q=, with
+point on the feed's line.  =q= in the directory selects the window it
+was opened from and shows the buffer it was opened from there, point
+and all; if that buffer is gone, =q= just quits.
 
 * Tests
 

@@ -172,6 +172,7 @@ database directory is deleted."
            (save-window-excursion ,@body))
        (cancel-function-timers #'elfeed-calm--await-fetch)
        (dolist (name '("*elfeed-calm*" "*elfeed-calm-archive*"
+                       "*elfeed-calm-directory*"
                        "*elfeed-search*" "*elfeed-entry*" "*elfeed-log*"))
          (when (get-buffer name)
            (kill-buffer name)))
@@ -2030,6 +2031,341 @@ archive."
 
 Every subscription is in the Library.  Bring one back with M-x elfeed-calm-set-tier.
 ")))))
+
+;;; The directory
+
+(defconst elfeed-calm-test--directory-view
+  "Directory
+
+  Dormant Diary  1y
+  https://quiet.example/feed
+  https://silent.example/feed
+  Prolific Daily  3h
+  Served Blog  30d
+  Served Journal  1d
+  Weekly Notes  3d
+  Weekly Notes  3d
+"
+  "The directory's text for the fixture, every feed Regular.")
+
+(defconst elfeed-calm-test--tiered-directory-view
+  "Directory
+
+Favorites
+  Dormant Diary  1y
+
+Regular
+  https://quiet.example/feed
+  https://silent.example/feed
+  Served Blog  30d
+  Weekly Notes  3d
+
+Casual
+  Served Journal  1d
+
+Library
+  Prolific Daily  3h
+  Weekly Notes  3d
+"
+  "The directory's text for the fixture with the tiers of
+`elfeed-calm-test--set-fixture-tiers'.")
+
+(defun elfeed-calm-test--set-fixture-tiers ()
+  "Set tiers from the Reading Room with M-x elfeed-calm-set-tier.
+Dormant Diary becomes a Favorite, Served Journal Casual, and Prolific
+Daily and the first Weekly Notes go to the Library."
+  (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+  (elfeed-calm-test--set-tier "Favorites RET")
+  (elfeed-calm-test--goto "▾ Served Journal  1d")
+  (elfeed-calm-test--set-tier "Casual RET")
+  (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+  (elfeed-calm-test--set-tier "Library RET")
+  (elfeed-calm-test--goto "  Weekly Notes post 3")
+  (elfeed-calm-test--set-tier "Library RET"))
+
+(ert-deftest elfeed-calm-test-directory-lists-subscriptions ()
+  "d opens the directory: every subscription, by title within tiers.
+It replaces the Reading Room in its window, read-only, and lists every
+subscribed feed on a line of its own, untitled ones by feed ID, in the
+order of their titles ignoring case, two feeds of one title by feed ID.
+Each line shows how long ago its feed published, as in the Reading
+Room.  Once a feed is not Regular, the feeds are under a heading per
+tier, Library feeds included, in tier order and by title within each."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((window (selected-window)))
+      (execute-kbd-macro (kbd "d"))
+      (should (eq (selected-window) window))
+      (should (equal (buffer-name) "*elfeed-calm-directory*"))
+      (should (eq major-mode 'elfeed-calm-directory-mode))
+      (should-error (insert "x") :type 'buffer-read-only)
+      (should (bobp))
+      (should (equal (elfeed-calm-test--view)
+                     elfeed-calm-test--directory-view))
+      (should (equal (last (mapcar #'cdr (elfeed-calm-test--runs
+                                          'elfeed-calm-feed-id))
+                           2)
+                     '("https://alpha.example/feed"
+                       "https://beta.example/feed")))
+      (should (equal (seq-take (elfeed-calm-test--runs 'face) 4)
+                     '(("Directory" . elfeed-calm-title)
+                       ("Dormant Diary" . elfeed-calm-feed-heading)
+                       ("1y" . elfeed-calm-age)
+                       ("https://quiet.example/feed" . elfeed-calm-feed-heading))))
+      (should (equal (seq-take (elfeed-calm-test--runs 'display) 1)
+                     '((" " . (space :align-to (- right 3))))))
+      (execute-kbd-macro (kbd "q"))
+      (elfeed-calm-test--set-fixture-tiers)
+      (execute-kbd-macro (kbd "d"))
+      (should (equal (elfeed-calm-test--view)
+                     elfeed-calm-test--tiered-directory-view)))))
+
+(ert-deftest elfeed-calm-test-directory-navigation ()
+  "In the directory n and p move by feed, N and P by tier, j to a feed.
+At either end they stay put and say so.  j offers every subscription,
+Library feeds included.  The folding keys do nothing."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--set-fixture-tiers)
+    (execute-kbd-macro (kbd "d n"))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary  1y"))
+    (should (bolp))
+    (execute-kbd-macro (kbd "n n"))
+    (should (equal (elfeed-calm-test--line) "  https://silent.example/feed"))
+    (execute-kbd-macro (kbd "p p"))
+    (should (equal (should-error (execute-kbd-macro (kbd "p")))
+                   '(user-error "No previous feed")))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary  1y"))
+    (execute-kbd-macro (kbd "N"))
+    (should (equal (elfeed-calm-test--line) "Regular"))
+    (execute-kbd-macro (kbd "N N"))
+    (should (equal (elfeed-calm-test--line) "Library"))
+    (should (equal (should-error (execute-kbd-macro (kbd "N")))
+                   '(user-error "No next section")))
+    (execute-kbd-macro (kbd "n n"))
+    (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                   "https://alpha.example/feed"))
+    (should (equal (should-error (execute-kbd-macro (kbd "n")))
+                   '(user-error "No next feed")))
+    (execute-kbd-macro (kbd "P"))
+    (should (equal (elfeed-calm-test--line) "Library"))
+    (execute-kbd-macro (kbd "P P P"))
+    (should (equal (elfeed-calm-test--line) "Favorites"))
+    (should (equal (should-error (execute-kbd-macro (kbd "P")))
+                   '(user-error "No previous section")))
+    (execute-kbd-macro (kbd "j Prolific TAB RET"))
+    (should (equal (elfeed-calm-test--line) "  Prolific Daily  3h"))
+    (execute-kbd-macro
+     (kbd "j Weekly SPC Notes SPC (https://beta.example/feed) RET"))
+    (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                   "https://beta.example/feed"))
+    (dolist (key '("TAB" "<backtab>"))
+      (execute-kbd-macro (kbd key))
+      (should (equal (elfeed-calm-test--view)
+                     elfeed-calm-test--tiered-directory-view))
+      (should (equal (get-text-property (point) 'elfeed-calm-feed-id)
+                     "https://beta.example/feed")))))
+
+(ert-deftest elfeed-calm-test-directory-opens-archive ()
+  "RET on a feed in the directory opens its archive, q goes back.
+The archive of a Library feed opens too.  Quitting the archive puts
+point on the feed's line, on the row it was on.  A feed without
+articles has no archive."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--set-fixture-tiers)
+    (execute-kbd-macro (kbd "d"))
+    (let ((window (selected-window)))
+      (set-window-start nil (progn (elfeed-calm-test--goto "Casual") (point)))
+      (elfeed-calm-test--goto "  Prolific Daily  3h")
+      (execute-kbd-macro (kbd "RET"))
+      (should (eq (selected-window) window))
+      (should (equal (buffer-name) "*elfeed-calm-archive*"))
+      (should (equal (elfeed-calm-test--view)
+                     (elfeed-calm-test--prolific-archive 60)))
+      (execute-kbd-macro (kbd "n n q"))
+      (should (eq (selected-window) window))
+      (should (equal (buffer-name) "*elfeed-calm-directory*"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily  3h"))
+      (should (equal (buffer-substring-no-properties (window-start) (point))
+                     "Casual\n  Served Journal  1d\n\nLibrary\n"))
+      (elfeed-calm-test--goto "  https://quiet.example/feed")
+      (should (equal (should-error (execute-kbd-macro (kbd "RET")))
+                     '(user-error "This feed has no articles"))))))
+
+(ert-deftest elfeed-calm-test-directory-quit-returns ()
+  "q in the directory returns to the window and buffer it came from.
+The Reading Room comes back with point and window start as they were,
+even after an archive was visited from the directory, and d in the
+directory, which redraws it, keeps that.  Opened from an archive or
+another buffer, the directory returns there.  If that buffer is gone,
+q just quits."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((window (selected-window)))
+      (set-window-start nil (progn (elfeed-calm-test--goto "▾ Served Journal  1d")
+                                   (point)))
+      (elfeed-calm-test--goto "  Weekly Notes post 2")
+      (let ((pos (point))
+            (start (window-start)))
+        (execute-kbd-macro (kbd "d"))
+        (elfeed-calm-test--goto "  Served Blog  30d")
+        (execute-kbd-macro (kbd "RET q d q"))
+        (should (eq (selected-window) window))
+        (should (equal (buffer-name) "*elfeed-calm*"))
+        (should (= (point) pos))
+        (should (= (window-start) start))))
+    (switch-to-buffer "*Messages*")
+    (call-interactively #'elfeed-calm-directory)
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--directory-view))
+    (execute-kbd-macro (kbd "q"))
+    (should (equal (buffer-name) "*Messages*"))
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+    (execute-kbd-macro (kbd "RET n d q"))
+    (should (equal (buffer-name) "*elfeed-calm-archive*"))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary post 1"))
+    (execute-kbd-macro (kbd "q"))
+    (execute-kbd-macro (kbd "d"))
+    (kill-buffer "*elfeed-calm*")
+    (execute-kbd-macro (kbd "q"))
+    (should-not (equal (buffer-name) "*elfeed-calm-directory*"))))
+
+(ert-deftest elfeed-calm-test-directory-refresh ()
+  "The directory stays as drawn until g, which keeps point on its feed.
+A feed's new title and a new subscription change nothing until g,
+which shows them in title order, with point on the same feed, wherever
+it moved, on the same row.  G fetches every feed and redraws once the
+fetch is done."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro (kbd "d"))
+    (elfeed-calm-test--add-feed
+     "https://silent.example/feed" "A Silent Type" '(2))
+    (push "https://new.example/feed" elfeed-feeds)
+    (elfeed-calm-test--add-feed "https://new.example/feed" "New Voice" '(0.5))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--directory-view))
+    (set-window-start nil (progn (elfeed-calm-test--goto "  Dormant Diary  1y")
+                                 (point)))
+    (elfeed-calm-test--goto "  https://silent.example/feed")
+    (execute-kbd-macro (kbd "g"))
+    (should (equal (elfeed-calm-test--view) "Directory
+
+  A Silent Type  2d
+  Dormant Diary  1y
+  https://quiet.example/feed
+  New Voice  12h
+  Prolific Daily  3h
+  Served Blog  30d
+  Served Journal  1d
+  Weekly Notes  3d
+  Weekly Notes  3d
+"))
+    (should (equal (elfeed-calm-test--line) "  A Silent Type  2d"))
+    (should (equal (buffer-substring-no-properties (window-start) (point))
+                   "Directory\n\n"))
+    (elfeed-calm-test--goto "  Served Blog  30d")
+    (execute-kbd-macro (kbd "G"))
+    (should (equal (elfeed-calm-test--message) "Fetching feeds..."))
+    (elfeed-calm-test--add-feed
+     "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom"
+     "Served Blog" '(0.01) 3)
+    (should (string-search "  Served Blog  30d\n" (elfeed-calm-test--view)))
+    (elfeed-calm-test--answer)
+    (elfeed-calm-test--look)
+    (should (equal (elfeed-calm-test--message) "Fetching feeds...done"))
+    (should (equal (elfeed-calm-test--line) "  Served Blog  14m"))))
+
+(ert-deftest elfeed-calm-test-directory-set-tier ()
+  "M-x elfeed-calm-set-tier in the directory acts on the feed on its line.
+A Library feed comes back, a feed sent to the Library stays listed,
+and point stays on the feed, in its new tier, on the same row."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--set-fixture-tiers)
+    (execute-kbd-macro (kbd "d"))
+    (elfeed-calm-test--goto "  Prolific Daily  3h")
+    (set-window-start nil (pos-bol -1))
+    (should (equal (elfeed-calm-test--set-tier "Favorites RET")
+                   '("Tier of Prolific Daily (default Library): ")))
+    (should (equal (elfeed-calm-test--line) "  Prolific Daily  3h"))
+    (should (= (count-lines (window-start) (pos-bol)) 2))
+    (elfeed-calm-test--goto "  Served Blog  30d")
+    (elfeed-calm-test--set-tier "Library RET")
+    (should (equal (elfeed-calm-test--line) "  Served Blog  30d"))
+    (should (equal (elfeed-calm-test--view) "Directory
+
+Favorites
+  Dormant Diary  1y
+  Prolific Daily  3h
+
+Regular
+  https://quiet.example/feed
+  https://silent.example/feed
+  Weekly Notes  3d
+
+Casual
+  Served Journal  1d
+
+Library
+  Served Blog  30d
+  Weekly Notes  3d
+"))))
+
+(ert-deftest elfeed-calm-test-directory-empty ()
+  "Without subscriptions the directory shows a hint and no feeds."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-feeds nil))
+      (call-interactively #'elfeed-calm-directory)
+      (should (equal (elfeed-calm-test--view)
+                     "Directory\n\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n")))))
+
+(ert-deftest elfeed-calm-test-directory-evil-normal-state-keys ()
+  "With `evil-mode', d opens the directory in normal state too.
+There g j and g k move by feed, ] ] and [ [ by tier and J jumps to a
+feed, while j and k still move by line.  RET opens a feed's archive,
+whose q returns to the directory, g r redraws, keeping point on its
+feed, and q, Z Z and Z Q return to the Reading Room."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (progn
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (elfeed-calm-test--set-fixture-tiers)
+          (elfeed-calm-test--goto "▾ Served Blog  30d")
+          (dolist (key '("q" "Z Z" "Z Q"))
+            (execute-kbd-macro (kbd "d"))
+            (should (equal (buffer-name) "*elfeed-calm-directory*"))
+            (should (eq evil-state 'normal))
+            (execute-kbd-macro (kbd key))
+            (should (equal (buffer-name) "*elfeed-calm*"))
+            (should (equal (elfeed-calm-test--line) "▾ Served Blog  30d")))
+          (execute-kbd-macro (kbd "d g j"))
+          (should (equal (elfeed-calm-test--line) "  Dormant Diary  1y"))
+          (execute-kbd-macro (kbd "j"))
+          (should (equal (elfeed-calm-test--line) ""))
+          (execute-kbd-macro (kbd "k g j"))
+          (should (equal (elfeed-calm-test--line) "  https://quiet.example/feed"))
+          (execute-kbd-macro (kbd "g k"))
+          (should (equal (elfeed-calm-test--line) "  Dormant Diary  1y"))
+          (execute-kbd-macro (kbd "] ] ] ]"))
+          (should (equal (elfeed-calm-test--line) "Casual"))
+          (execute-kbd-macro (kbd "[ ["))
+          (should (equal (elfeed-calm-test--line) "Regular"))
+          (execute-kbd-macro (kbd "J Prolific TAB RET"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily  3h"))
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-name) "*elfeed-calm-archive*"))
+          (execute-kbd-macro (kbd "q"))
+          (should (equal (buffer-name) "*elfeed-calm-directory*"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily  3h"))
+          (elfeed-calm-test--add-feed
+           "https://prolific.example/feed" "A Prolific Daily" '(0.01) 61)
+          (execute-kbd-macro (kbd "g r"))
+          (should (equal (elfeed-calm-test--line) "  A Prolific Daily  14m"))
+          (should (string-search "\nLibrary\n  A Prolific Daily  14m\n  Weekly"
+                                 (elfeed-calm-test--view))))
+      (evil-mode -1))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here
