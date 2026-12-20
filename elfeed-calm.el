@@ -46,15 +46,16 @@
 ;; move by month, the article keys work as in the Reading Room, and q
 ;; returns to the feed's heading.
 ;;
-;; The Reading Room reads the local database only.  It never fetches,
-;; and it ignores the filter and result limit of the Elfeed search
-;; buffer.
+;; The Reading Room reads the local database and ignores the filter and
+;; result limit of the Elfeed search buffer.  G (g r in evil's normal
+;; state) redraws it and fetches every feed with `elfeed-update', then
+;; redraws it again once Elfeed has no request left.
 ;;
 ;; The view stays as drawn while the database changes, say during a
 ;; fetch, so nothing moves under the reader.  Only read status follows
 ;; along: an article marked read or unread anywhere, by Elfeed's own
 ;; commands or by a sync, is dimmed or undimmed in place.  New articles
-;; and the new order of feeds wait for g or for M-x elfeed-calm, which
+;; and the new order of feeds wait for g, G or M-x elfeed-calm, which
 ;; redraw from the database and keep each window on the same article or
 ;; feed, on the same row; an article no longer listed gives way to its
 ;; feed's heading.  An article opened before goes on from there too.
@@ -432,7 +433,8 @@ grows with the number of ENTRIES plus that of article lines."
   "b" #'elfeed-calm-browse-url
   "u" #'elfeed-calm-toggle-unread
   "TAB" #'elfeed-calm-toggle-feed
-  "<backtab>" #'elfeed-calm-toggle-all-feeds)
+  "<backtab>" #'elfeed-calm-toggle-all-feeds
+  "G" #'elfeed-calm-update)
 
 (define-derived-mode elfeed-calm-mode special-mode "Elfeed-Calm"
   "Major mode for the Elfeed Reading Room, and parent of the archive's.
@@ -496,7 +498,7 @@ the `elfeed-calm-more' text property.
     "go" #'elfeed-calm-browse-url
     "gx" #'elfeed-calm-browse-url
     "u" #'elfeed-calm-toggle-unread
-    "gr" #'revert-buffer
+    "gr" #'elfeed-calm-update
     "q" #'quit-window
     "ZZ" #'quit-window
     "ZQ" #'quit-window)
@@ -723,6 +725,35 @@ Then move to the next article, if there is one."
       (elfeed-tag entry 'unread))
     (ignore-error user-error
       (elfeed-calm--goto 'elfeed-calm-entry-id 1 "article"))))
+
+(defvar-local elfeed-calm--fetching nil
+  "Non-nil while the buffer waits for the fetch `elfeed-calm-update' began.")
+
+(defun elfeed-calm--await-fetch (buffer)
+  "Redraw BUFFER once Elfeed has no request left; until then look again later.
+Elfeed signals no end of a fetch, and its count of requests can drop
+to 0 while the callbacks of requests curl sent together still wait in
+timers due before this one, which run first."
+  (when (buffer-live-p buffer)
+    (if (> (elfeed-queue-count-total) 0)
+        (run-at-time 0.5 nil #'elfeed-calm--await-fetch buffer)
+      (with-current-buffer buffer
+        (setq elfeed-calm--fetching nil)
+        (elfeed-calm--redraw))
+      (message "Fetching feeds...done"))))
+
+(defun elfeed-calm-update ()
+  "Redraw the buffer, run `elfeed-update', and redraw again once it is done.
+The buffer stays as drawn while the fetch runs, and is redrawn once
+Elfeed has no request left, even if Elfeed refuses to start another
+update because one is already running."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--redraw)
+  (unless elfeed-calm--fetching
+    (setq elfeed-calm--fetching t)
+    (run-at-time 0.5 nil #'elfeed-calm--await-fetch (current-buffer)))
+  (message "Fetching feeds...")
+  (elfeed-update))
 
 (defun elfeed-calm-set-tier (feed-id tier)
   "Put the feed with FEED-ID in TIER and redraw the Reading Room.

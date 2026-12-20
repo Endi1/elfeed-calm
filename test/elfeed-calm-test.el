@@ -37,6 +37,44 @@ The entries are numbered from FIRST, or 1, in their IDs and titles."
                        :date (- elfeed-calm-test--now (* days 24 60 60))
                        :tags (list 'unread))))))
 
+(defvar elfeed-calm-test--requests nil
+  "The feeds being fetched, as (URL . CALLBACK), the first asked for first.")
+
+(defun elfeed-calm-test--hold (url callback)
+  "Fetch nothing: hold URL's CALLBACK, counting the request as curl would."
+  (setq elfeed-calm-test--requests
+        (nconc elfeed-calm-test--requests (list (cons url callback))))
+  (cl-incf elfeed-curl-queue-active)
+  t)
+
+(defun elfeed-calm-test--answer (&rest urls)
+  "Answer the held requests for URLS, or all, together and in that order.
+As curl does with the requests it sends together, they all stop
+counting before the first one's callback runs."
+  (let ((batch (if urls
+                   (mapcar (lambda (url) (assoc url elfeed-calm-test--requests))
+                           urls)
+                 elfeed-calm-test--requests)))
+    (setq elfeed-calm-test--requests
+          (cl-set-difference elfeed-calm-test--requests batch))
+    (cl-decf elfeed-curl-queue-active (length batch))
+    (dolist (request batch)
+      (funcall (cdr request) :success))))
+
+(defun elfeed-calm-test--look ()
+  "Let the time pass after which Reading Rooms look whether a fetch is done."
+  (dolist (timer (copy-sequence timer-list))
+    (when (eq (timer--function timer) #'elfeed-calm--await-fetch)
+      (cancel-timer timer)
+      (apply #'elfeed-calm--await-fetch (timer--args timer)))))
+
+(defun elfeed-calm-test--message ()
+  "Return the last message shown."
+  (with-current-buffer "*Messages*"
+    (save-excursion
+      (goto-char (point-max))
+      (buffer-substring-no-properties (pos-bol 0) (pos-eol 0)))))
+
 (defmacro elfeed-calm-test-with-fixture (&rest body)
   "Run BODY against a fresh temporary Elfeed database holding the fixture.
 
@@ -54,10 +92,13 @@ The database also holds \"Former Favourite\", recent but unsubscribed,
 and \"Former Served\", recent but from an account no longer subscribed.
 
 `float-time' returns `elfeed-calm-test--now' throughout, 22:00 on
-4 March 2026 in the local time zone, UTC+10.  Fetching
-signals an error.  Elfeed's database, new-entry and tag hooks start
-empty, and what BODY adds to them is gone afterwards.  BODY's window
-configuration is undone and its Elfeed buffers are killed before the
+4 March 2026 in the local time zone, UTC+10.  No request leaves:
+every feed Elfeed fetches waits for `elfeed-calm-test--answer', and a
+Reading Room waiting for a fetch looks whether it is done only at
+`elfeed-calm-test--look'.  Elfeed's database, new-entry, tag and
+update hooks start empty, and what BODY adds to them is gone
+afterwards.  BODY's window configuration is undone, its Reading Rooms
+stop waiting for a fetch and its Elfeed buffers are killed before the
 database directory is deleted."
   (declare (indent 0) (debug t))
   `(let* ((elfeed-db nil)
@@ -75,6 +116,13 @@ database directory is deleted."
           (elfeed-db-update-hook nil)
           (elfeed-tag-hook nil)
           (elfeed-untag-hook nil)
+          (elfeed-update-hook nil)
+          (elfeed-update-init-hook nil)
+          (elfeed-fetch-functions (list #'elfeed-calm-test--hold))
+          (elfeed-calm-test--requests nil)
+          (elfeed-use-curl t)
+          (elfeed-curl-queue nil)
+          (elfeed-curl-queue-active 0)
           (elfeed-feeds '("https://beta.example/feed"
                           ("fever+https://reader@fever.example/api/fever.php"
                            :api-url "https://fever.example/api/fever.php"
@@ -86,8 +134,6 @@ database directory is deleted."
                           "https://quiet.example/feed")))
      (unwind-protect
          (cl-letf (((getenv "TZ") "<+10>-10")
-                   ((symbol-function 'elfeed-update-feed)
-                    (lambda (&rest _) (error "Test tried to fetch a feed")))
                    ((symbol-function 'float-time)
                     (let ((float-time (symbol-function 'float-time)))
                       (lambda (&optional time)
@@ -124,8 +170,9 @@ database directory is deleted."
                      . "https://beta.example/feed/post-2")))
                  nil)
            (save-window-excursion ,@body))
+       (cancel-function-timers #'elfeed-calm--await-fetch)
        (dolist (name '("*elfeed-calm*" "*elfeed-calm-archive*"
-                       "*elfeed-search*" "*elfeed-entry*"))
+                       "*elfeed-search*" "*elfeed-entry*" "*elfeed-log*"))
          (when (get-buffer name)
            (kill-buffer name)))
        (delete-directory elfeed-db-directory t))))
@@ -288,12 +335,16 @@ nor the mode line shows a count."
                      elfeed-calm-test--fixture-view)))))
 
 (ert-deftest elfeed-calm-test-empty-subscription-list ()
-  "Without subscriptions the Reading Room shows a hint and no headings."
+  "Without subscriptions the Reading Room shows a hint and no headings.
+G has nothing to fetch then, and is done at the first look."
   (elfeed-calm-test-with-fixture
     (let ((elfeed-feeds nil))
       (call-interactively #'elfeed-calm)
       (should (equal (buffer-string)
-                     "Reading Room\n\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n")))))
+                     "Reading Room\n\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
+      (execute-kbd-macro (kbd "G"))
+      (elfeed-calm-test--look)
+      (should (equal (elfeed-calm-test--message) "Fetching feeds...done")))))
 
 ;;; Keyboard use
 
@@ -1059,6 +1110,113 @@ Quitting it puts point on that heading, and its p goes on from there."
       (execute-kbd-macro (kbd "C-x o p"))
       (should (string-prefix-p "Title: Prolific Daily post 1\n" (buffer-string)))
       (should (equal (elfeed-calm-test--room-line) "  Prolific Daily post 1")))))
+
+;;; Fetching
+
+(ert-deftest elfeed-calm-test-update ()
+  "G redraws, fetches every feed and redraws again once none is left.
+Until a look finds no request left the view stays as it is, however
+many feeds have answered and whatever they brought, even once the
+count of requests is 0 while feeds sent together are still to answer.
+The last redraw keeps point on its article, on the same row, and a
+folded feed folded.  A fetch started elsewhere redraws nothing.  G
+while one runs redraws, says so, and redraws once when it ends, even
+if pressed twice.  A Reading Room killed while waiting stops quietly."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Served Blog  30d")
+    (execute-kbd-macro (kbd "TAB"))
+    (elfeed-calm-test--goto "  Weekly Notes post 2")
+    (set-window-start nil (pos-bol -2))
+    (elfeed-calm-test--add-feed
+     "https://dormant.example/feed" "Dormant Diary" '(0.01) 4)
+    (execute-kbd-macro (kbd "G"))
+    (should (equal (elfeed-calm-test--message) "Fetching feeds..."))
+    (should (string-prefix-p "Reading Room\n\n▾ Dormant Diary  14m\n"
+                             (elfeed-calm-test--view)))
+    (let ((view (elfeed-calm-test--view)))
+      (elfeed-calm-test--add-feed
+       "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss"
+       "Served Journal" '(0.005) 3)
+      (elfeed-calm-test--answer "https://prolific.example/feed"
+                                "https://beta.example/feed")
+      (elfeed-calm-test--look)
+      (should (equal (elfeed-calm-test--view) view)))
+    (add-function :before (alist-get "https://quiet.example/feed"
+                                     elfeed-calm-test--requests nil nil #'equal)
+                  (lambda (_)
+                    (elfeed-calm-test--add-feed
+                     "https://quiet.example/feed" "Quiet Quarterly" '(0.001))))
+    (elfeed-calm-test--answer "https://alpha.example/feed"
+                              "https://silent.example/feed"
+                              "fever+https://reader@fever.example/api/fever.php"
+                              "https://quiet.example/feed")
+    (elfeed-calm-test--look)
+    (should (equal (elfeed-calm-test--message) "Fetching feeds...done"))
+    (should (string-prefix-p "Reading Room
+
+▾ Quiet Quarterly  1m
+  Quiet Quarterly post 1
+
+▾ Served Journal  7m
+  Served Journal post 3
+  Served Journal post 1
+  Served Journal post 2
+
+▾ Dormant Diary  14m
+" (elfeed-calm-test--view)))
+    (should (string-search "\n▸ Served Blog  30d\n" (elfeed-calm-test--view)))
+    (should (equal (elfeed-calm-test--line) "  Weekly Notes post 2"))
+    (should (= (count-lines (window-start) (pos-bol)) 3))
+    (let ((view (elfeed-calm-test--view)))
+      (elfeed-update)
+      (elfeed-calm-test--add-feed
+       "https://silent.example/feed" "Silent Type" '(0.0005))
+      (elfeed-calm-test--answer)
+      (elfeed-calm-test--look)
+      (should (equal (elfeed-calm-test--view) view)))
+    (elfeed-update)
+    (should (equal (should-error (execute-kbd-macro (kbd "G")))
+                   '(user-error "Update already running")))
+    (should (string-prefix-p "Reading Room\n\n▾ Silent Type  0m\n"
+                             (elfeed-calm-test--view)))
+    (should-error (execute-kbd-macro (kbd "G")))
+    (elfeed-calm-test--add-feed
+     "https://alpha.example/feed" "Weekly Notes" '(0.0001) 4)
+    (elfeed-calm-test--answer)
+    (elfeed-calm-test--look)
+    (should (string-prefix-p "Reading Room\n\n▾ Weekly Notes  0m\n"
+                             (elfeed-calm-test--view)))
+    (should (equal (elfeed-calm-test--message) "Fetching feeds...done"))
+    (execute-kbd-macro (kbd "G"))
+    (kill-buffer "*elfeed-calm*")
+    (elfeed-calm-test--answer)
+    (elfeed-calm-test--look)
+    (should (equal (elfeed-calm-test--message) "Fetching feeds..."))
+    (should-not (cl-find #'elfeed-calm--await-fetch timer-list
+                         :key #'timer--function))))
+
+(ert-deftest elfeed-calm-test-evil-update-in-archive ()
+  "In a feed's archive, g r in evil's normal state fetches too.
+The archive shows the feed's article fetched meanwhile once no request
+is left, and the Reading Room it came from stays as it was."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (progn
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+          (execute-kbd-macro (kbd "RET"))
+          (execute-kbd-macro (kbd "g r"))
+          (elfeed-calm-test--add-feed
+           "https://prolific.example/feed" "Prolific Daily" '(0.005) 61)
+          (elfeed-calm-test--answer)
+          (elfeed-calm-test--look)
+          (should (string-search "\n  Prolific Daily post 61\n"
+                                 (elfeed-calm-test--view)))
+          (with-current-buffer "*elfeed-calm*"
+            (should-not (string-search "post 61" (elfeed-calm-test--view)))))
+      (evil-mode -1))))
 
 (ert-deftest elfeed-calm-test-evil-normal-state-keys ()
   "With `evil-mode', the Reading Room's normal state has its own keys.

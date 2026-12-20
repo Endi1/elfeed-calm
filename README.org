@@ -55,9 +55,9 @@ Customize them with =M-x customize-group RET elfeed-calm=:
 | =elfeed-calm-read-article=    | titles of read articles     | =shadow=                        |
 | =elfeed-calm-section-heading= | names of tier sections      | =shadow= and =bold=             |
 
-The view reads the local database only.  It never fetches, and neither
-the filter nor the result limit of the Elfeed search buffer applies to
-it.
+The view reads the local database, and neither the filter nor the
+result limit of the Elfeed search buffer applies to it.  It fetches
+only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshing]]).
 
 ** Keys
 
@@ -72,7 +72,8 @@ it.
 | =u=       | =u=                   | Toggle the article's =unread= tag, then go to the next one |
 | =TAB=     | =TAB=                 | Fold or unfold the current feed                            |
 | =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
-| =g=       | =g r=                 | Redraw from the database, keeping your place               |
+| =g=       |                       | Redraw from the database, keeping your place               |
+| =G=       | =g r=                 | Fetch every feed, then redraw when the fetch is done       |
 | =q=       | =q=, =Z Z=, =Z Q=     | Quit                                                       |
 
 With [[https://github.com/emacs-evil/evil][evil]], the second column applies in normal state, which
@@ -104,11 +105,11 @@ changes tags and then adds entries, as [[https://github.com/fasheng/elfeed-proto
 folded feed shows its articles' read status when unfolded.
 
 New articles and the new order of feeds appear when you ask for them,
-with =g= (=g r= in evil's normal state) or by running =M-x elfeed-calm=
-again, which do the same.  The view is then rebuilt from the database.
-Folds stay with their feeds, and every window showing the Reading
-Room, like the buffer itself when no window shows it, keeps its place
-by what it shows, not by position:
+with =g= or by running =M-x elfeed-calm= again, which do the same.
+The view is then rebuilt from the database.  Folds stay with their
+feeds, and every window showing the Reading Room, like the buffer
+itself when no window shows it, keeps its place by what it shows, not
+by position:
 
 - on an article, point stays on that article wherever it moved, or
   goes to its feed's heading if the article is no longer among the
@@ -122,6 +123,17 @@ by what it shows, not by position:
 
 The line point ends on keeps its row in the window.  A new Reading Room
 buffer starts at the top with every feed unfolded.
+
+=G= (=g r= in evil's normal state, as =G= in the Elfeed search buffer)
+fetches as well.  It redraws at once, as =g= does, then runs
+=elfeed-update=, Elfeed's own fetch of every feed in =elfeed-feeds=,
+elfeed-protocol accounts included, and says "Fetching feeds...".  The
+view stays as it is while the feeds answer, and once Elfeed has no
+request left, within a second or so, it is redrawn once more and says
+"Fetching feeds...done".  If an update is already running, Elfeed says
+so, and the view is redrawn once that update has finished.  Only the
+buffer you pressed =G= in is redrawn, in an archive too; a fetch
+started elsewhere still leaves every Reading Room alone.
 
 ** Folding
 
@@ -219,7 +231,8 @@ its filter, and quitting returns to the archive.
 | =n= / =p= | =g j= / =g k=         | Next / previous article, across months and pages     |
 | =N= / =P= | =] ]= / =[ [=         | Next / previous month heading                        |
 | =/=       | =s=                   | Filter the archive with an Elfeed search filter      |
-| =g=       | =g r=                 | Redraw from the database, keeping your place         |
+| =g=       |                       | Redraw from the database, keeping your place         |
+| =G=       | =g r=                 | Fetch every feed, then redraw when the fetch is done |
 | =q=       | =q=, =Z Z=, =Z Q=     | Return to the Reading Room                           |
 
 Folding and =j= do nothing in the archive.  =g= re-reads the feed with
@@ -274,7 +287,8 @@ database index, which Elfeed writes when Emacs exits.
 * Tests
 
 The end-to-end suite runs in batch mode against a temporary database,
-never against your own Elfeed data.  From the repository root:
+never against your own Elfeed data, and no test reaches the network.
+From the repository root:
 
 #+begin_src sh
 make check   # byte-compile with warnings as errors, then run the tests
