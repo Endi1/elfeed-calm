@@ -30,14 +30,18 @@
 ;; Reading Room, and quitting returns to it.
 ;;
 ;; Every feed has a tier: Favorites, Regular, Casual or Library.  A
-;; feed is Regular until M-x elfeed-calm-set-tier puts it in another
-;; tier, stored in the feed's Elfeed metadata under :elfeed-calm-tier,
-;; which Elfeed saves with its database.  Once any listed feed is not
-;; Regular, the Reading Room splits into sections, Favorites, Regular
-;; and Casual, each under a heading and in recency order of its own.  A
-;; Casual feed shows only its newest article.  Library feeds are not
-;; listed; M-x elfeed-calm-set-tier away from any feed reads one among
-;; all subscriptions, Library ones included, to bring it back.
+;; feed is Regular until put in another tier, stored in the feed's
+;; Elfeed metadata under :elfeed-calm-tier, which Elfeed saves with its
+;; database.  In the Reading Room and the directory, t reads the tier
+;; of the feed on the line with completion, > and < move it one tier up
+;; or down, * puts it in Favorites or takes it back to Regular, and m
+;; moves it to the Library.  Once any listed feed is not Regular, the
+;; Reading Room splits into sections, Favorites, Regular and Casual,
+;; each under a heading and in recency order of its own.  A Casual feed
+;; shows only its newest article.  Library feeds are not listed, but
+;; stay subscribed with all their entries, in the directory and their
+;; archives; t away from any feed reads one among all subscriptions,
+;; Library ones included, to bring it back.
 ;;
 ;; RET on a feed's heading opens its archive: every stored article of
 ;; the feed, newest first under a heading per month, shown a page of
@@ -415,7 +419,7 @@ window keeps that line on its screen row."
                (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
               ((null listed)
                (insert "\nEvery subscription is in the Library.  "
-                       "Bring one back with M-x elfeed-calm-set-tier.\n")))
+                       "Bring one back with t, or from the directory (d).\n")))
         (elfeed-calm--insert-sections listed
                                       (lambda (group)
                                         (insert "\n")
@@ -480,7 +484,12 @@ grows with the number of ENTRIES plus that of article lines."
   "TAB" #'elfeed-calm-toggle-feed
   "<backtab>" #'elfeed-calm-toggle-all-feeds
   "G" #'elfeed-calm-update
-  "d" #'elfeed-calm-directory)
+  "d" #'elfeed-calm-directory
+  "t" #'elfeed-calm-set-tier
+  ">" #'elfeed-calm-promote-feed
+  "<" #'elfeed-calm-demote-feed
+  "*" #'elfeed-calm-toggle-favorite
+  "m" #'elfeed-calm-move-to-library)
 
 (define-derived-mode elfeed-calm-mode special-mode "Elfeed-Calm"
   "Major mode for the Elfeed Reading Room, and parent of the archive's.
@@ -570,6 +579,11 @@ titles within a tier.  Each feed's line carries its feed ID in the
     "u" #'elfeed-calm-toggle-unread
     "gr" #'elfeed-calm-update
     "d" #'elfeed-calm-directory
+    "t" #'elfeed-calm-set-tier
+    ">" #'elfeed-calm-promote-feed
+    "<" #'elfeed-calm-demote-feed
+    "*" #'elfeed-calm-toggle-favorite
+    "m" #'elfeed-calm-move-to-library
     "q" #'quit-window
     "ZZ" #'quit-window
     "ZQ" #'quit-window)
@@ -851,20 +865,15 @@ completion, Library feeds included.  Then read the tier with
 completion, the feed's current tier being the default.  There are no
 tiers in an archive."
   (interactive
-   (if (derived-mode-p 'elfeed-calm-archive-mode)
-       (user-error "Tiers are set in the Reading Room, not in an archive")
-     (let* ((group (if-let* ((id (elfeed-calm--line-feed)))
-                       (cl-find id elfeed-calm--groups
-                                :key #'elfeed-calm-group-feed-id :test #'equal)
-                     (elfeed-calm--read-feed (elfeed-calm-groups))))
-            (current (car (rassq (elfeed-calm-group-tier group)
-                                 elfeed-calm--tiers))))
-       (list (elfeed-calm-group-feed-id group)
-             (cdr (assoc (completing-read
-                          (format-prompt "Tier of %s" current
-                                         (elfeed-calm-group-title group))
-                          elfeed-calm--tiers nil t nil nil current)
-                         elfeed-calm--tiers)))))
+   (let* ((group (elfeed-calm--tier-group t))
+          (current (car (rassq (elfeed-calm-group-tier group)
+                               elfeed-calm--tiers))))
+     (list (elfeed-calm-group-feed-id group)
+           (cdr (assoc (completing-read
+                        (format-prompt "Tier of %s" current
+                                       (elfeed-calm-group-title group))
+                        elfeed-calm--tiers nil t nil nil current)
+                       elfeed-calm--tiers))))
    elfeed-calm-mode)
   (let ((row (elfeed-calm--row (pos-bol)))
         (ids (mapcar #'elfeed-calm-group-feed-id elfeed-calm--groups)))
@@ -876,6 +885,68 @@ tiers in an archive."
     (setf (elfeed-meta (elfeed-db-get-feed feed-id) :elfeed-calm-tier) tier)
     (elfeed-calm--redraw)
     (elfeed-calm--scroll row)))
+
+(defun elfeed-calm--tier-group (read)
+  "Return the group of the feed on this line, for a change of its tier.
+Without a feed on this line, read one among all subscriptions with
+completion if READ is non-nil, or else signal a `user-error'.  In an
+archive, which has no tiers, signal one in any case."
+  (when (derived-mode-p 'elfeed-calm-archive-mode)
+    (user-error "Tiers are set in the Reading Room, not in an archive"))
+  (if-let* ((id (elfeed-calm--line-feed)))
+      (cl-find id elfeed-calm--groups
+               :key #'elfeed-calm-group-feed-id :test #'equal)
+    (if read
+        (elfeed-calm--read-feed (elfeed-calm-groups))
+      (user-error "No feed on this line"))))
+
+(defun elfeed-calm--move-feed (move)
+  "Put the feed on this line in the tier MOVE returns, then say so.
+MOVE is called with the element of `elfeed-calm--tiers' of the feed's
+tier and returns that of its new tier."
+  (let* ((group (elfeed-calm--tier-group nil))
+         (id (elfeed-calm-group-feed-id group))
+         (tier (funcall move (rassq (elfeed-meta (elfeed-db-get-feed id)
+                                                 :elfeed-calm-tier)
+                                    elfeed-calm--tiers))))
+    (elfeed-calm-set-tier id (cdr tier))
+    (message "%s: %s" (elfeed-calm-group-title group) (car tier))))
+
+(defun elfeed-calm-promote-feed ()
+  "Move the feed on this line one tier up, towards Favorites.
+See `elfeed-calm-set-tier'."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--move-feed
+   (lambda (tier)
+     (or (cadr (memq tier (reverse elfeed-calm--tiers)))
+         (user-error "Already in Favorites")))))
+
+(defun elfeed-calm-demote-feed ()
+  "Move the feed on this line one tier down, towards the Library.
+The feed stays subscribed, with all its entries.  See
+`elfeed-calm-set-tier'."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--move-feed
+   (lambda (tier)
+     (or (cadr (memq tier elfeed-calm--tiers))
+         (user-error "Already in the Library")))))
+
+(defun elfeed-calm-toggle-favorite ()
+  "Put the feed on this line in Favorites, or in Regular if it is a Favorite.
+See `elfeed-calm-set-tier'."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--move-feed
+   (lambda (tier)
+     (assoc (if (eq (cdr tier) 'favorites) "Regular" "Favorites")
+            elfeed-calm--tiers))))
+
+(defun elfeed-calm-move-to-library ()
+  "Put the feed on this line in the Library.
+The feed stays subscribed, with all its entries, in the directory and
+its archive.  See `elfeed-calm-set-tier'."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--move-feed
+   (lambda (_) (assoc "Library" elfeed-calm--tiers))))
 
 ;; Articles opened from the Reading Room or an archive
 

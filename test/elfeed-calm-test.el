@@ -2029,7 +2029,7 @@ archive."
       (elfeed-calm-test--set-tier "Library RET")
       (should (equal (elfeed-calm-test--view) "Reading Room
 
-Every subscription is in the Library.  Bring one back with M-x elfeed-calm-set-tier.
+Every subscription is in the Library.  Bring one back with t, or from the directory (d).
 ")))))
 
 ;;; The directory
@@ -2365,6 +2365,269 @@ feed, and q, Z Z and Z Q return to the Reading Room."
           (should (equal (elfeed-calm-test--line) "  A Prolific Daily  14m"))
           (should (string-search "\nLibrary\n  A Prolific Daily  14m\n  Weekly"
                                  (elfeed-calm-test--view))))
+      (evil-mode -1))))
+
+;;; Tier keys
+
+(defun elfeed-calm-test--press (keys line message)
+  "Type KEYS, then check that point is on LINE, on the screen row it was.
+Check too that the echo area says MESSAGE."
+  (let ((row (count-lines (window-start) (pos-bol))))
+    (execute-kbd-macro (kbd keys))
+    (should (equal (elfeed-calm-test--line) line))
+    (should (= (count-lines (window-start) (pos-bol)) row))
+    (should (equal (elfeed-calm-test--message) message))))
+
+(defconst elfeed-calm-test--served-journal
+  "▾ Served Journal  1d
+  Served Journal post 1
+  Served Journal post 2
+
+"
+  "The lines of Served Journal in `elfeed-calm-test--fixture-view'.")
+
+(ert-deftest elfeed-calm-test-promote-and-demote ()
+  "> and < move the feed on a heading or article line one tier up or down.
+The Reading Room is redrawn at once, with point on the same line of
+the feed, in its new section, on the same row, so that pressing again
+acts on the same feed, and the echo area names the feed and its new
+tier.  A feed demoted to the Library leaves point on its neighbour's
+heading.  Promoting a Favorite changes nothing and says so."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Served Journal  1d")
+    (set-window-start nil (pos-bol -2))
+    (elfeed-calm-test--press ">" "▾ Served Journal  1d"
+                             "Served Journal: Favorites")
+    (should (string-prefix-p (concat "Reading Room\n\nFavorites\n\n"
+                                     elfeed-calm-test--served-journal
+                                     "Regular\n\n▾ Prolific Daily  3h\n")
+                             (elfeed-calm-test--view)))
+    (let ((view (elfeed-calm-test--view))
+          (pos (point)))
+      (should (equal (should-error (execute-kbd-macro (kbd ">")))
+                     '(user-error "Already in Favorites")))
+      (should (equal (elfeed-calm-test--view) view))
+      (should (= (point) pos)))
+    (elfeed-calm-test--press "<" "▾ Served Journal  1d"
+                             "Served Journal: Regular")
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+    (elfeed-calm-test--press "<" "▾ Served Journal  1d" "Served Journal: Casual")
+    (should (string-suffix-p "\nCasual\n\n▾ Served Journal  1d\n  Served Journal post 1\n"
+                             (elfeed-calm-test--view)))
+    (elfeed-calm-test--press "<" "  https://silent.example/feed"
+                             "Served Journal: Library")
+    (let ((view (string-replace elfeed-calm-test--served-journal ""
+                                elfeed-calm-test--fixture-view)))
+      (should (equal (elfeed-calm-test--view) view))
+      (elfeed-calm-test--goto "  Prolific Daily post 1")
+      (set-window-start nil (pos-bol -2))
+      (elfeed-calm-test--press "<" "  Prolific Daily post 1"
+                               "Prolific Daily: Casual")
+      (should (string-suffix-p
+               "\nCasual\n\n▾ Prolific Daily  3h\n  Prolific Daily post 1\n"
+               (elfeed-calm-test--view)))
+      (elfeed-calm-test--press ">" "  Prolific Daily post 1"
+                               "Prolific Daily: Regular")
+      (should (equal (elfeed-calm-test--view) view)))))
+
+(ert-deftest elfeed-calm-test-toggle-favorite ()
+  "* makes the feed on a heading or article line a Favorite, or Regular again.
+From Regular or Casual it goes to Favorites, from Favorites to Regular,
+and the echo area says so."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  https://beta.example/feed/post-2")
+    (set-window-start nil (pos-bol -2))
+    (let ((favorite "Reading Room
+
+Favorites
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+Regular
+
+▾ Prolific Daily  3h
+"))
+      (elfeed-calm-test--press "*" "  https://beta.example/feed/post-2"
+                               "Weekly Notes: Favorites")
+      (should (string-prefix-p favorite (elfeed-calm-test--view)))
+      (elfeed-calm-test--press "*" "  https://beta.example/feed/post-2"
+                               "Weekly Notes: Regular")
+      (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+      (elfeed-calm-test--press "<" "▾ Weekly Notes  3d" "Weekly Notes: Casual")
+      (elfeed-calm-test--press "*" "▾ Weekly Notes  3d" "Weekly Notes: Favorites")
+      (should (string-prefix-p favorite (elfeed-calm-test--view))))))
+
+(ert-deftest elfeed-calm-test-library-keeps-everything ()
+  "m, or < step by step, sends a feed to the Library and nothing else.
+The feed leaves the Reading Room, with point on its neighbour's
+heading and the echo area naming it.  It stays subscribed, its entries
+stay stored with their read state, standard Elfeed search finds them,
+the directory lists it and its archive has its whole history.  > in
+the directory brings it back to the Reading Room."
+  (elfeed-calm-test-with-fixture
+    (cl-flet ((stored ()
+                (let (entries)
+                  (elfeed-db-visit (entry)
+                    (push (cons (elfeed-entry-id entry)
+                                (elfeed-entry-tags entry))
+                          entries))
+                  entries)))
+      (let ((feeds (copy-tree elfeed-feeds))
+            (entries (stored)))
+        (call-interactively #'elfeed-calm)
+        (elfeed-calm-test--goto "  Served Blog post 2")
+        (set-window-start nil (pos-bol -2))
+        (elfeed-calm-test--press "m" "▾ Dormant Diary  1y" "Served Blog: Library")
+        (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+        (set-window-start nil (point-min))
+        (elfeed-calm-test--press "<" "▾ Prolific Daily  3h" "Prolific Daily: Casual")
+        (elfeed-calm-test--press "<" "  https://silent.example/feed"
+                                 "Prolific Daily: Library")
+        (should-not (string-match-p "Prolific\\|Served Blog"
+                                    (elfeed-calm-test--view)))
+        (should (equal elfeed-feeds feeds))
+        (should (equal (stored) entries)))
+      (let ((elfeed-search-filter "=Prolific\\|Served.Blog"))
+        (call-interactively #'elfeed-search)
+        (should (= (count-lines (point-min) (point-max)) 62))))
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro (kbd "d"))
+    (should (string-suffix-p "\nLibrary\n  Prolific Daily  3h\n  Served Blog  30d\n"
+                             (elfeed-calm-test--view)))
+    (elfeed-calm-test--goto "  Served Blog  30d")
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal (elfeed-calm-test--view) "Served Blog
+
+February 2026
+  Served Blog post 1
+
+January 2026
+  Served Blog post 2
+"))
+    (execute-kbd-macro (kbd "q"))
+    (elfeed-calm-test--goto "  Prolific Daily  3h")
+    (elfeed-calm-test--press ">" "  Prolific Daily  3h" "Prolific Daily: Casual")
+    (execute-kbd-macro (kbd "q g"))
+    (should (string-suffix-p
+             "\nCasual\n\n▾ Prolific Daily  3h\n  Prolific Daily post 1\n"
+             (elfeed-calm-test--view)))))
+
+(ert-deftest elfeed-calm-test-tier-keys-in-directory ()
+  "In the directory the tier keys act on the feed on point's line.
+The feed stays listed, in its new tier, with point on it on the same
+row, even in the Library.  Demoting a Library feed changes nothing
+and says so."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--set-fixture-tiers)
+    (execute-kbd-macro (kbd "d"))
+    (elfeed-calm-test--goto "  Prolific Daily  3h")
+    (set-window-start nil (pos-bol -2))
+    (let ((pos (point)))
+      (should (equal (should-error (execute-kbd-macro (kbd "<")))
+                     '(user-error "Already in the Library")))
+      (should (equal (elfeed-calm-test--view)
+                     elfeed-calm-test--tiered-directory-view))
+      (should (= (point) pos)))
+    (dolist (step '((">" . "Casual") (">" . "Regular") (">" . "Favorites")
+                    ("*" . "Regular") ("*" . "Favorites") ("<" . "Regular")
+                    ("m" . "Library")))
+      (elfeed-calm-test--press (car step) "  Prolific Daily  3h"
+                               (concat "Prolific Daily: " (cdr step)))
+      (should (string-search (format "\n%s\n" (cdr step))
+                             (elfeed-calm-test--view))))
+    (should (equal (elfeed-calm-test--view)
+                   elfeed-calm-test--tiered-directory-view))
+    (execute-kbd-macro (kbd "t Fav TAB RET"))
+    (should (equal (elfeed-calm-test--line) "  Prolific Daily  3h"))
+    (should (string-prefix-p
+             "Directory\n\nFavorites\n  Dormant Diary  1y\n  Prolific Daily  3h\n"
+             (elfeed-calm-test--view)))
+    ;; The Reading Room, not redrawn since, still has Served Blog in
+    ;; Regular, but < starts from the tier it is in.
+    (elfeed-calm-test--goto "  Served Blog  30d")
+    (execute-kbd-macro (kbd "* q"))
+    (elfeed-calm-test--goto "▾ Served Blog  30d")
+    (set-window-start nil (pos-bol -2))
+    (elfeed-calm-test--press "<" "▾ Served Blog  30d" "Served Blog: Regular")))
+
+(ert-deftest elfeed-calm-test-tier-keys-need-a-feed ()
+  "Away from a feed, the tier keys other than t change nothing and say so.
+On the title line, a blank line or a section heading of the Reading
+Room or directory, they ask for nothing.  t there reads the feed with
+completion, then its tier."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro (kbd "t Dorm TAB RET Cas TAB RET"))
+    (should (bobp))
+    (should (string-suffix-p "\nCasual\n\n▾ Dormant Diary  1y\n  Dormant Diary post 1\n"
+                             (elfeed-calm-test--view)))
+    (dolist (lines '(("Reading Room" "" "Regular" "Casual")
+                     ("Directory" "Regular" "Casual")))
+      (let ((view (elfeed-calm-test--view)))
+        (dolist (line lines)
+          (elfeed-calm-test--goto line)
+          (let ((pos (point)))
+            (dolist (key '(">" "<" "*" "m"))
+              (should (equal (should-error (execute-kbd-macro (kbd key)))
+                             '(user-error "No feed on this line")))
+              (should (equal (elfeed-calm-test--view) view))
+              (should (= (point) pos))))))
+      (execute-kbd-macro (kbd "d")))))
+
+(ert-deftest elfeed-calm-test-tier-keys-refused-in-archive ()
+  "In an archive the tier keys change no tier and say so."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+    (execute-kbd-macro (kbd "RET"))
+    (elfeed-calm-test--goto "  Prolific Daily post 2")
+    (dolist (key '("t" ">" "<" "*" "m"))
+      (should (equal (should-error (execute-kbd-macro (kbd key)))
+                     '(user-error
+                       "Tiers are set in the Reading Room, not in an archive")))
+      (should (equal (elfeed-calm-test--view)
+                     (elfeed-calm-test--prolific-archive 60))))
+    (execute-kbd-macro (kbd "q g"))
+    (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))))
+
+(ert-deftest elfeed-calm-test-tier-keys-evil-normal-state ()
+  "With `evil-mode', the tier keys are the same in normal state.
+They replace evil's t, >, <, * and m in the Reading Room and the
+directory."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (progn
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (should (eq evil-state 'normal))
+          (elfeed-calm-test--goto "▾ Served Journal  1d")
+          (set-window-start nil (pos-bol -2))
+          (elfeed-calm-test--press ">" "▾ Served Journal  1d"
+                                   "Served Journal: Favorites")
+          (elfeed-calm-test--press "<" "▾ Served Journal  1d"
+                                   "Served Journal: Regular")
+          (elfeed-calm-test--press "*" "▾ Served Journal  1d"
+                                   "Served Journal: Favorites")
+          (execute-kbd-macro (kbd "t Cas TAB RET"))
+          (should (string-suffix-p "\nCasual\n\n▾ Served Journal  1d\n  Served Journal post 1\n"
+                                   (elfeed-calm-test--view)))
+          (elfeed-calm-test--press "m" "  https://silent.example/feed"
+                                   "Served Journal: Library")
+          (execute-kbd-macro (kbd "d"))
+          (elfeed-calm-test--goto "  Served Journal  1d")
+          (set-window-start nil (pos-bol -2))
+          (dolist (step '((">" . "Casual") ("*" . "Favorites") ("<" . "Regular")
+                          ("m" . "Library")))
+            (elfeed-calm-test--press (car step) "  Served Journal  1d"
+                                     (concat "Served Journal: " (cdr step))))
+          (execute-kbd-macro (kbd "t Reg TAB RET"))
+          (should (equal (elfeed-calm-test--view)
+                         elfeed-calm-test--directory-view)))
       (evil-mode -1))))
 
 (provide 'elfeed-calm-test)
