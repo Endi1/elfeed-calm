@@ -2630,5 +2630,158 @@ directory."
                          elfeed-calm-test--directory-view)))
       (evil-mode -1))))
 
+;;; Exclusion rules
+
+(ert-deftest elfeed-calm-test-rules-exclude-articles ()
+  "A feed's rules hide the articles they match from the Reading Room.
+Each kind of rule hides its articles and no others, regexps ignoring
+case, and the next articles not excluded take the slots, the newest
+one for a Casual feed.  The feed's age and place follow its newest
+article not excluded, in the Reading Room and the directory.  A feed
+whose every article is excluded is listed without articles or age,
+after those with articles, and RET still opens its archive.  Rules
+leave other feeds alone, of the same title too, and a feed of an
+elfeed-protocol account has rules of its own.  The archive and Elfeed
+search still list the excluded articles, whose tags stay as they were.
+n and p, and next in an opened article, pass over excluded articles."
+  (elfeed-calm-test-with-fixture
+    ;; Prolific Daily's post 2 gets the podcast tag, post 3 a guest among
+    ;; its authors and post 8 an author whose email, not name, starts
+    ;; with guest.  Posts 1 to 4 have content of 4 words and posts 5 to
+    ;; 9 of 2, 3, 6, 5 and 4 words, post 6's only once its markup,
+    ;; holding more words, is gone.  Served Blog is Casual.
+    (let* ((prolific "https://prolific.example/feed")
+           (blog "fever+https://reader@fever.example/api/fever.php::https://blog.example/atom")
+           (elfeed-calm-rules
+            `((,prolific (title . "PROLIFIC DAILY POST 1$") (tag . podcast)
+                         (author . "^guest") (url . "/POST-4$")
+                         (shorter-than . 3) (longer-than . 5))
+              ("https://alpha.example/feed" (title . "post 1"))
+              (,blog (title . "post 1"))
+              ("https://dormant.example/feed" (url . "dormant"))))
+           tags)
+      (elfeed-tag (elfeed-calm-test--entry prolific 2) 'podcast)
+      (setf (elfeed-meta (elfeed-calm-test--entry prolific 3) :authors)
+            '((:name "Staff") (:name "Guest Writer"))
+            (elfeed-meta (elfeed-calm-test--entry prolific 8) :authors)
+            '((:name "Staff" :email "guest@prolific.example"))
+            (elfeed-meta (elfeed-db-get-feed blog) :elfeed-calm-tier) 'casual)
+      (cl-loop for n from 1
+               for content in (append (make-list 4 "Four words of content")
+                                      '("<p>Two words</p>"
+                                        "<p>Three <a href=\"x y z\">small</a> words.</p>"
+                                        "<p>one two three four five six</p>"
+                                        "one two three four five"
+                                        "<p>one <em>two</em>\nthree four</p>"))
+               do (setf (elfeed-entry-content (elfeed-calm-test--entry prolific n))
+                        (elfeed-ref content)))
+      (elfeed-db-visit (entry)
+        (push (elfeed-entry-tags entry) tags))
+      (call-interactively #'elfeed-calm)
+      (should (equal (elfeed-calm-test--view) "Reading Room
+
+Regular
+
+▾ Served Journal  1d
+  Served Journal post 1
+  Served Journal post 2
+
+▾ Prolific Daily  1d
+  Prolific Daily post 6
+  Prolific Daily post 8
+  Prolific Daily post 9
+
+▾ Weekly Notes  3d
+  Weekly Notes post 1
+  https://beta.example/feed/post-2
+
+▾ Weekly Notes  10d
+  Weekly Notes post 2
+  Weekly Notes post 3
+
+  Dormant Diary
+
+  https://quiet.example/feed
+
+  https://silent.example/feed
+
+Casual
+
+▾ Served Blog  60d
+  Served Blog post 2
+"))
+      (execute-kbd-macro (kbd "d"))
+      (should (equal (elfeed-calm-test--view) "Directory
+
+Regular
+  Dormant Diary
+  https://quiet.example/feed
+  https://silent.example/feed
+  Prolific Daily  1d
+  Served Journal  1d
+  Weekly Notes  10d
+  Weekly Notes  3d
+
+Casual
+  Served Blog  60d
+"))
+      (execute-kbd-macro (kbd "q"))
+      (elfeed-calm-test--goto "  Dormant Diary")
+      (should (equal (should-error (execute-kbd-macro (kbd "TAB")))
+                     '(user-error "This feed has no articles")))
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (elfeed-calm-test--view) "Dormant Diary
+
+January 2025
+  Dormant Diary post 1
+
+December 2024
+  Dormant Diary post 2
+
+November 2024
+  Dormant Diary post 3
+"))
+      (execute-kbd-macro (kbd "q"))
+      (let ((elfeed-search-filter "=Prolific\\|Dormant"))
+        (call-interactively #'elfeed-search)
+        (should (= (count-lines (point-min) (point-max)) 63)))
+      (should (equal (let (now)
+                       (elfeed-db-visit (entry)
+                         (push (elfeed-entry-tags entry) now))
+                       now)
+                     tags))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Prolific Daily post 6")
+      (execute-kbd-macro (kbd "n"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 8"))
+      (execute-kbd-macro (kbd "p RET n"))
+      (should (string-prefix-p "Title: Prolific Daily post 8\n" (buffer-string))))))
+
+(ert-deftest elfeed-calm-test-rules-apply-at-redraw ()
+  "A rule set, or a tag a rule matches, shows at the next g.
+Until then the Reading Room stays as drawn.  At g the article goes,
+the next one takes its slot, the heading's age follows, and point on
+the article falls back to its feed's heading."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-rules nil))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Prolific Daily post 2")
+      (setq elfeed-calm-rules '(("https://prolific.example/feed"
+                                 (title . "post 1$") (tag . podcast))))
+      (elfeed-tag (elfeed-calm-test--entry "https://prolific.example/feed" 2)
+                  'podcast)
+      (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+      (execute-kbd-macro (kbd "g"))
+      (should (equal (elfeed-calm-test--line) "▾ Prolific Daily  15h"))
+      (should (string-prefix-p "Reading Room
+
+▾ Prolific Daily  15h
+  Prolific Daily post 3
+  Prolific Daily post 4
+  Prolific Daily post 5
+
+▾ Served Journal  1d
+" (elfeed-calm-test--view))))))
+
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here

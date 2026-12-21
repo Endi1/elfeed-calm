@@ -357,6 +357,64 @@ point on the feed's line.  =q= in the directory selects the window it
 was opened from and shows the buffer it was opened from there, point
 and all; if that buffer is gone, =q= just quits.
 
+** Exclusion rules
+
+The user option =elfeed-calm-rules= hides a feed's articles you do not
+want to see in the Reading Room, such as its open threads or podcast
+episodes.  It maps a feed ID to the list of that feed's rules, and an
+article is excluded when any one rule of its feed matches it:
+
+| Rule                     | Excludes an article when                      |
+|--------------------------+-----------------------------------------------|
+| =(title . REGEXP)=       | REGEXP matches its title                      |
+| =(tag . TAG)=            | it has the Elfeed tag TAG                     |
+| =(author . REGEXP)=      | REGEXP matches the name of one of its authors |
+| =(url . REGEXP)=         | REGEXP matches its link                       |
+| =(shorter-than . WORDS)= | its content has fewer than WORDS words        |
+| =(longer-than . WORDS)=  | its content has more than WORDS words         |
+
+#+begin_src emacs-lisp
+(setopt elfeed-calm-rules
+        '(("https://example.com/feed" (title . "^Open Thread") (tag . podcast))
+          ("https://other.example/rss" (shorter-than . 200))))
+#+end_src
+
+Regexps ignore case, as in Elfeed's search filter, and the title is
+the one the Reading Room shows.  Words are counted in the article's
+stored content once its HTML tags are removed; an article without
+content has none, so a =shorter-than= rule excludes it.  Rules belong
+to one feed ID and never affect another feed, even one of the same
+title; rules for a feed you are not subscribed to do nothing.  Set the
+option from Lisp as above or with =M-x customize-option RET
+elfeed-calm-rules=.
+
+A feed ID is the feed's URL as written in =elfeed-feeds=.  A feed of
+an elfeed-protocol account has the ID =ACCOUNT::FEED-URL=, such as
+=fever+https://me@fever.example/api/fever.php::https://blog.example/atom=.
+In the Reading Room or the directory, =C-u C-x == on a feed's line
+shows its ID as the =elfeed-calm-feed-id= text property.
+
+Rules apply before the feed's articles are chosen.  An excluded
+article takes no slot: the feed shows its newest
+=elfeed-calm-articles-per-feed= articles that are not excluded, or the
+newest one for a Casual feed.  It does not count towards the feed's
+recency either: the age on the heading, the feed's place in the
+Reading Room and its age in the directory follow its newest article
+that is not excluded, so a feed whose latest posts are all hidden does
+not move to the top.  A feed whose every article is excluded is listed
+like a feed without articles, with no age and after the feeds with
+articles; =RET= on its heading still opens its archive.
+
+Rules are read when the Reading Room or directory is drawn.  A new
+rule, or a tag added to an article that a rule now matches, shows at
+the next =g=, =G= or =M-x elfeed-calm=, which keep your place as
+usual: point on an article now excluded goes to its feed's heading.
+
+Exclusion only hides.  The feed's archive still lists every article,
+excluded ones included, and so does Elfeed's search.  Nothing is
+deleted, tagged or marked read, and nothing is stored in Elfeed's
+database.
+
 * Tests
 
 The end-to-end suite runs in batch mode against a temporary database,

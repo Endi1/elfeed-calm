@@ -70,6 +70,16 @@
 ;; feed, on the same row; an article no longer listed gives way to its
 ;; feed's heading.  An article opened before goes on from there too.
 ;;
+;; `elfeed-calm-rules' hides articles of a feed from the Reading Room
+;; and the directory: rules on an article's title, tags, authors, link
+;; or length in words, set per feed ID.  An excluded article takes no
+;; slot under its feed's heading and does not count towards the feed's
+;; recency, so the next articles fill the slots and a feed whose latest
+;; posts are hidden stays where its newest visible post puts it.  Rules
+;; are read when the view is drawn, so a change shows at the next g.
+;; The archive and Elfeed's search still list every article, and
+;; nothing is deleted or marked read.
+;;
 ;; Subscriptions are the feeds in `elfeed-feeds'.  An elfeed-protocol
 ;; account in that list (Fever, ownCloud News and so on) stands for the
 ;; feeds it has delivered entries for, whose IDs are ACCOUNT::FEED-URL.
@@ -91,6 +101,36 @@
 (defcustom elfeed-calm-archive-page-size 100
   "Number of articles a feed's archive shows at first and adds at each step."
   :type 'natnum)
+
+(defcustom elfeed-calm-rules nil
+  "Rules that exclude a feed's articles from the Reading Room and directory.
+An alist from a feed ID to the list of that feed's rules.  A feed ID
+is the feed's URL in `elfeed-feeds', or ACCOUNT::FEED-URL for a feed
+of an elfeed-protocol account.  A rule is one of:
+
+  (title . REGEXP)        REGEXP matches the article's title
+  (tag . TAG)             the article has the Elfeed tag TAG
+  (author . REGEXP)       REGEXP matches the name of one of its authors
+  (url . REGEXP)          REGEXP matches its link
+  (shorter-than . WORDS)  its content has fewer than WORDS words
+  (longer-than . WORDS)   its content has more than WORDS words
+
+An article is excluded when any rule of its feed matches it.
+Regexps ignore case.  Content is counted in words once its markup is
+removed, and an article without content has none.  An excluded
+article takes no slot under its feed's heading and does not count
+towards the feed's recency.  The archive and Elfeed's search still
+list it, and nothing is deleted or marked read."
+  :type '(alist :key-type (string :tag "Feed ID")
+                :value-type
+                (repeat (choice (cons :tag "Title matches" (const title) regexp)
+                                (cons :tag "Has tag" (const tag) symbol)
+                                (cons :tag "Author matches" (const author) regexp)
+                                (cons :tag "Link matches" (const url) regexp)
+                                (cons :tag "Fewer words than"
+                                      (const shorter-than) natnum)
+                                (cons :tag "More words than"
+                                      (const longer-than) natnum)))))
 
 (defface elfeed-calm-title '((t :inherit bold :height 1.2))
   "Face for the Reading Room title line.")
@@ -118,17 +158,53 @@ Regular, the default, is stored as no tier at all, nil.")
                                  (:copier nil))
   "One subscribed feed as shown in the Reading Room or the directory.
 FEED-ID is the Elfeed feed ID, TITLE the display title, TIER the
-feed's tier as stored, see `elfeed-calm--tiers', and DATE the
-publication time of the feed's newest entry, or nil without entries.
-ENTRIES are the feed's newest `elfeed-calm-articles-per-feed' entries,
-or its newest entry if it is Casual, newest first."
-  feed-id title tier date entries)
+feed's tier as stored, see `elfeed-calm--tiers', and RULES its
+`elfeed-calm-rules'.  DATE is the publication time of the feed's
+newest entry that no rule excludes, or nil without one.  ENTRIES are
+the feed's newest `elfeed-calm-articles-per-feed' entries that no rule
+excludes, or its newest one if it is Casual, newest first.  EXCLUDED
+is non-nil if a rule excluded one of the entries looked at."
+  feed-id title tier rules date entries excluded)
+
+(defun elfeed-calm--excluded-p (entry rules)
+  "Return non-nil if one of RULES excludes ENTRY, see `elfeed-calm-rules'.
+ENTRY's content is read only if no other rule excludes it."
+  (let ((case-fold-search t)
+        count)
+    (or (cl-some
+         (lambda (rule)
+           (pcase rule
+             (`(title . ,regexp)
+              (string-match-p regexp (or (elfeed-meta entry :title)
+                                         (elfeed-entry-title entry)
+                                         "")))
+             (`(tag . ,tag) (memq tag (elfeed-entry-tags entry)))
+             (`(author . ,regexp)
+              (cl-some (lambda (author)
+                         (string-match-p regexp (or (plist-get author :name) "")))
+                       (elfeed-meta entry :authors)))
+             (`(url . ,regexp)
+              (string-match-p regexp (or (elfeed-entry-link entry) "")))))
+         rules)
+        (cl-flet ((words ()
+                    (with-memoization count
+                      (length (split-string
+                               (replace-regexp-in-string
+                                "<[^>]*>" " "
+                                (or (elfeed-deref (elfeed-entry-content entry))
+                                    "")))))))
+          (cl-some (lambda (rule)
+                     (pcase rule
+                       (`(shorter-than . ,limit) (< (words) limit))
+                       (`(longer-than . ,limit) (> (words) limit))))
+                   rules)))))
 
 (defun elfeed-calm-groups (&optional alphabetical)
   "Return a group for every subscribed feed, in Reading Room order.
 Favorites come first, then Regular, Casual and Library feeds.  Within
 each tier, feeds with entries come first, the newest latest entry
-first; feeds without entries follow.  If ALPHABETICAL is non-nil,
+first; feeds without entries follow.  Entries excluded by
+`elfeed-calm-rules' count as none.  If ALPHABETICAL is non-nil,
 feeds are in the order of their titles instead, ignoring case.  Ties
 are broken by feed ID.
 
@@ -145,7 +221,8 @@ entries whose feed ID is ACCOUNT::FEED-URL."
                      :title (or (elfeed-meta feed :title)
                                 (elfeed-feed-title feed)
                                 id)
-                     :tier (elfeed-meta feed :elfeed-calm-tier)))))
+                     :tier (elfeed-meta feed :elfeed-calm-tier)
+                     :rules (alist-get id elfeed-calm-rules nil nil #'equal)))))
         accounts)
     (dolist (url (elfeed-feed-list t))
       (if (string-match-p "\\`[^:+]+\\+[^:+]+:" url)
@@ -161,13 +238,21 @@ entries whose feed ID is ACCOUNT::FEED-URL."
                                              accounts)
                                  (funcall create id))
                                groups)))
+        ;; A group needs entries until it has a date and its slots are
+        ;; full; its rules are tried only on the entries it needs.
         (when group
-          (cl-callf or (elfeed-calm-group-date group) (elfeed-entry-date entry))
-          (when (< (length (elfeed-calm-group-entries group))
-                   (if (eq (elfeed-calm-group-tier group) 'casual)
-                       1
-                     elfeed-calm-articles-per-feed))
-            (cl-callf append (elfeed-calm-group-entries group) (list entry))))))
+          (let ((free (< (length (elfeed-calm-group-entries group))
+                         (if (eq (elfeed-calm-group-tier group) 'casual)
+                             1
+                           elfeed-calm-articles-per-feed))))
+            (when (or free (null (elfeed-calm-group-date group)))
+              (if (elfeed-calm--excluded-p entry (elfeed-calm-group-rules group))
+                  (setf (elfeed-calm-group-excluded group) t)
+                (cl-callf or (elfeed-calm-group-date group)
+                  (elfeed-entry-date entry))
+                (when free
+                  (cl-callf append (elfeed-calm-group-entries group)
+                    (list entry)))))))))
     (let ((groups (cl-loop for group being the hash-values of groups
                            when group collect group)))
       ;; Each sort is stable, so its ties stay in the previous order.
@@ -723,13 +808,15 @@ the window, so that nothing moves but the lines folded or unfolded."
         (elfeed-calm--insert-group group)))
     (elfeed-calm--scroll row)))
 
-(defun elfeed-calm--line-group ()
+(defun elfeed-calm--line-group (&optional excluded)
   "Return the group of the feed whose heading or article is on this line.
-Signal a `user-error' if there is none or it has no articles."
+Signal a `user-error' if there is none or it has no articles, counting
+ones a rule excludes if EXCLUDED is non-nil."
   (let* ((id (or (elfeed-calm--line-feed) (user-error "No feed on this line")))
          (group (cl-find id elfeed-calm--groups
                          :key #'elfeed-calm-group-feed-id :test #'equal)))
-    (unless (elfeed-calm-group-entries group)
+    (unless (or (elfeed-calm-group-entries group)
+                (and excluded (elfeed-calm-group-excluded group)))
       (user-error "This feed has no articles"))
     group))
 
@@ -771,7 +858,7 @@ older articles, show the next ones and move to the first of them."
   (interactive nil elfeed-calm-mode)
   (cond
    ((get-text-property (pos-bol) 'elfeed-calm-feed-id)
-    (let ((group (elfeed-calm--line-group))
+    (let ((group (elfeed-calm--line-group t))
           (room (current-buffer))
           (window (selected-window))
           (row (elfeed-calm--row (pos-bol))))
