@@ -186,6 +186,7 @@ deleted."
        (cancel-function-timers #'elfeed-calm--await-fetch)
        (dolist (name '("*elfeed-calm*" "*elfeed-calm-archive*"
                        "*elfeed-calm-directory*" "*elfeed-calm-preview*"
+                       "*elfeed-calm-favorites*" "*elfeed-calm-saved*"
                        "*elfeed-search*" "*elfeed-entry*" "*elfeed-log*"))
          (when (get-buffer name)
            (kill-buffer name)))
@@ -3196,6 +3197,214 @@ March 2026
                          '(("https://prolific.example/feed"
                             (title . "^Prolific Daily post 2$"))))))
       (evil-mode -1))))
+
+;;; Switching views
+
+(defun elfeed-calm-test--open-view (view)
+  "Open VIEW, a symbol, the way a user would from the Reading Room."
+  (call-interactively #'elfeed-calm)
+  (pcase view
+    ('archive (elfeed-calm-test--goto "▾ Served Blog  30d")
+              (execute-kbd-macro (kbd "RET")))
+    ('directory (execute-kbd-macro (kbd "d")))
+    ('favorites (call-interactively #'elfeed-calm-favorites))
+    ('saved (call-interactively #'elfeed-calm-saved))))
+
+(defun elfeed-calm-test--check-switches (prefix keys)
+  "From every view, type PREFIX and each of KEYS and check the view.
+KEYS has a character for each of the five views.  The view opens in
+the selected window, with its buffer, mode and title."
+  (dolist (view '(room archive directory favorites saved))
+    (pcase-dolist (`(,index ,name ,mode ,title)
+                   '((0 "*elfeed-calm*" elfeed-calm-mode "Reading Room")
+                     (1 "*elfeed-calm-directory*" elfeed-calm-directory-mode
+                      "Directory")
+                     (2 "*elfeed-search*" elfeed-search-mode nil)
+                     (3 "*elfeed-calm-favorites*" elfeed-calm-favorites-mode
+                      "Favorites")
+                     (4 "*elfeed-calm-saved*" elfeed-calm-saved-mode "Saved")))
+      (elfeed-calm-test--open-view view)
+      (let ((window (selected-window)))
+        (execute-kbd-macro (kbd (format "%s%c" prefix (aref keys index))))
+        (should (eq (selected-window) window))
+        (should (equal (buffer-name) name))
+        (should (eq major-mode mode))
+        (when title
+          (should (string-prefix-p (concat title "\n")
+                                   (elfeed-calm-test--view))))))))
+
+(ert-deftest elfeed-calm-test-switch-views ()
+  "1 to 5 switch every view to the Reading Room, directory, Elfeed's
+search buffer, Favorites and Saved, in the selected window.  6 stays
+unbound, a digit argument, for Highlights.  3 is the search buffer
+even with `elfeed-entry-point' set to `elfeed-calm'."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-entry-point #'elfeed-calm))
+      (elfeed-calm-test--check-switches "" "12345"))
+    (elfeed-calm-test--open-view 'room)
+    (should (eq (key-binding (kbd "6")) #'digit-argument))))
+
+(ert-deftest elfeed-calm-test-switch-views-evil-normal-state ()
+  "With `evil-mode', g t and r, d, e, f or s switch views in normal state.
+The digits stay evil's counts, and g t h stays unbound, for Highlights."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (progn
+          (evil-mode 1)
+          (elfeed-calm-test--check-switches "g t " "rdefs")
+          (elfeed-calm-test--open-view 'favorites)
+          (should (eq evil-state 'normal))
+          (elfeed-calm-test--open-view 'room)
+          (should-not (commandp (key-binding (kbd "g t h"))))
+          (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+          (execute-kbd-macro (kbd "2 j"))
+          (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2")))
+      (evil-mode -1))))
+
+(ert-deftest elfeed-calm-test-views-keep-their-state ()
+  "Each view has a buffer of its own, with its own point and folds.
+Switching back to a view finds it as it was left, redrawn."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (dolist (heading '("▾ Served Blog  30d" "▾ Dormant Diary  1y"))
+      (elfeed-calm-test--goto heading)
+      (execute-kbd-macro (kbd "*")))
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (execute-kbd-macro (kbd "4"))
+    (elfeed-calm-test--goto "▾ Served Blog  30d")
+    (execute-kbd-macro (kbd "TAB n"))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary post 1"))
+    (execute-kbd-macro (kbd "1"))
+    (should (equal (elfeed-calm-test--line) "  Served Journal post 2"))
+    (should (string-search "\n▾ Served Blog  30d\n  Served Blog post 1\n"
+                           (elfeed-calm-test--view)))
+    (execute-kbd-macro (kbd "4"))
+    (should (equal (elfeed-calm-test--line) "  Dormant Diary post 1"))
+    (should (equal (elfeed-calm-test--view) "Favorites
+
+▸ Served Blog  30d
+
+▾ Dormant Diary  1y
+  Dormant Diary post 1
+  Dormant Diary post 2
+  Dormant Diary post 3
+"))))
+
+;;; Favorites
+
+(ert-deftest elfeed-calm-test-favorites ()
+  "4 shows the Reading Room narrowed to its Favorites, with its keys.
+Favorites come in recency order with the articles their rules leave,
+without a tier heading.  A feed leaving Favorites leaves the view at
+once, point going to the next feed, or the one before the last, and
+read state follows along."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (dolist (heading '("▾ Dormant Diary  1y" "▾ Served Blog  30d"
+                       "▾ Served Journal  1d"))
+      (elfeed-calm-test--goto heading)
+      (execute-kbd-macro (kbd "*")))
+    (setq elfeed-calm-rules
+          '(("https://dormant.example/feed" (title . "post 2$"))))
+    (execute-kbd-macro (kbd "4"))
+    (should (equal (elfeed-calm-test--view) "Favorites
+
+▾ Served Journal  1d
+  Served Journal post 1
+  Served Journal post 2
+
+▾ Served Blog  30d
+  Served Blog post 1
+  Served Blog post 2
+
+▾ Dormant Diary  1y
+  Dormant Diary post 1
+  Dormant Diary post 3
+"))
+    (elfeed-calm-test--goto "  Served Blog post 1")
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal (buffer-name) "*elfeed-entry*"))
+    (execute-kbd-macro (kbd "q"))
+    (should (equal (buffer-name) "*elfeed-calm-favorites*"))
+    (should (equal (elfeed-calm-test--dimmed "*elfeed-calm-favorites*")
+                   '("Served Blog post 1")))
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (execute-kbd-macro (kbd "<"))
+    (should (equal (elfeed-calm-test--line) "▾ Served Blog  30d"))
+    (execute-kbd-macro (kbd "N m"))
+    (should (equal (elfeed-calm-test--line) "▾ Served Blog  30d"))
+    (execute-kbd-macro (kbd "*"))
+    (should (equal (elfeed-calm-test--view) "Favorites
+
+No Favorites.  Make a feed one with * in the Reading Room or directory.
+"))))
+
+;;; Saved
+
+(ert-deftest elfeed-calm-test-saved ()
+  "5 lists every stored article tagged saved, by feed, with the view's keys.
+An article tagged saved with Elfeed's + is listed, and so are saved
+articles beyond a feed's latest, of a Library feed, of a feed no
+longer subscribed, and excluded by rules, whose content is not read.
+Each feed shows all its saved articles, newest first, and feeds come
+in the order of their newest saved article.  Untagging takes an
+article out at the next g."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (execute-kbd-macro (kbd "5"))
+    (should (equal (elfeed-calm-test--view) "Saved
+
+No saved articles.  Tag one saved with + in Elfeed's search or article view.
+"))
+    (execute-kbd-macro (kbd "3"))
+    (goto-char (point-min))
+    (search-forward "Former Favourite post 1")
+    (execute-kbd-macro (kbd "+ saved RET"))
+    (let ((prolific "https://prolific.example/feed"))
+      (dolist (entry `((,prolific . 1) (,prolific . 40) (,prolific . 2)
+                       ("https://dormant.example/feed" . 3)
+                       ("fever+https://reader@fever.example/api/fever.php::https://journal.example/rss" . 2)))
+        (elfeed-tag (elfeed-calm-test--entry (car entry) (cdr entry)) 'saved))
+      (setq elfeed-calm-rules `((,prolific (shorter-than . 1000)))))
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+    (execute-kbd-macro (kbd "m"))
+    (let ((view "Saved
+
+▾ Former Favourite  1h
+  Former Favourite post 1
+
+▾ Prolific Daily  3h
+  Prolific Daily post 1
+  Prolific Daily post 2
+  Prolific Daily post 40
+
+▾ Served Journal  2d
+  Served Journal post 2
+
+▾ Dormant Diary  1y
+  Dormant Diary post 3
+"))
+      (cl-letf (((symbol-function 'elfeed-deref)
+                 (lambda (&rest _) (error "Content read"))))
+        (execute-kbd-macro (kbd "5")))
+      (should (equal (elfeed-calm-test--view) view))
+      (elfeed-calm-test--goto "  Prolific Daily post 40")
+      (execute-kbd-macro (kbd "u"))
+      (should (equal (elfeed-calm-test--dimmed "*elfeed-calm-saved*")
+                     '("Prolific Daily post 1" "Prolific Daily post 40")))
+      (elfeed-calm-test--goto "▾ Former Favourite  1h")
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-name) "*elfeed-calm-archive*"))
+      (execute-kbd-macro (kbd "q"))
+      (should (equal (buffer-name) "*elfeed-calm-saved*"))
+      (should (equal (elfeed-calm-test--line) "▾ Former Favourite  1h"))
+      (elfeed-untag (elfeed-calm-test--entry "https://prolific.example/feed" 2)
+                    'saved)
+      (should (equal (elfeed-calm-test--view) view))
+      (execute-kbd-macro (kbd "g"))
+      (should (equal (elfeed-calm-test--view)
+                     (string-replace "  Prolific Daily post 2\n" "" view))))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here

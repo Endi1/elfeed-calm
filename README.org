@@ -80,6 +80,7 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 | =>= / =<= | =>= / =<=             | Promote / demote the feed one tier                         |
 | =*=       | =*=                   | Toggle the feed between Favorites and Regular              |
 | =m=       | =m=                   | Move the feed to the Library                               |
+| =1=–=5=   | =g t= and a letter    | Switch to another view, as listed below                    |
 | =q=       | =q=, =Z Z=, =Z Q=     | Quit                                                       |
 
 With [[https://github.com/emacs-evil/evil][evil]], the second column applies in normal state, which
@@ -246,7 +247,8 @@ its filter, and quitting returns to the archive.
 | =g=       |                       | Redraw from the database, keeping your place         |
 | =G=       | =g r=                 | Fetch every feed, then redraw when the fetch is done |
 | =d=       | =d=                   | Open the directory of every subscription             |
-| =q=       | =q=, =Z Z=, =Z Q=     | Return to the Reading Room or directory              |
+| =1=–=5=   | =g t= and a letter    | Switch to another view                               |
+| =q=       | =q=, =Z Z=, =Z Q=     | Return to the view the archive was opened from       |
 
 =S-TAB= and =j= do nothing in the archive, and the tier keys say that
 tiers are not set there.  =g= re-reads the feed with the current
@@ -254,10 +256,10 @@ filter and keeps point on its article, month heading or line of older
 articles, or on the heading of the month or section an article no
 longer listed there was under, on the same row, showing at least a page and,
 if the last article shown still matches, everything down to it.  =q=
-returns to the window and Reading Room, or directory, the archive was
-opened from, with point on the feed's heading or line on the row it
-was on, even if that view was refreshed meanwhile; if it is gone, =q=
-just quits.
+returns to the window and view, such as the Reading Room or the
+directory, the archive was opened from, with point on the feed's
+heading or line on the row it was on, even if that view was refreshed
+meanwhile; if it is gone, =q= just quits.
 
 ** Tiers
 
@@ -346,6 +348,7 @@ Casual and Library, and sorted by title within each.
 | =>= / =<= | =>= / =<=             | Promote / demote the feed one tier                   |
 | =*=       | =*=                   | Toggle the feed between Favorites and Regular        |
 | =m=       | =m=                   | Move the feed to the Library                         |
+| =1=–=5=   | =g t= and a letter    | Switch to another view                               |
 | =q=       | =q=, =Z Z=, =Z Q=     | Return to where =d= was pressed                      |
 
 Folding does nothing in the directory, and the article keys say there
@@ -361,6 +364,55 @@ The archive opened with =RET= returns to the directory on =q=, with
 point on the feed's line.  =q= in the directory selects the window it
 was opened from and shows the buffer it was opened from there, point
 and all; if that buffer is gone, =q= just quits.
+
+** Switching views
+
+In every view of the package, the Reading Room, Favorites, Saved, an
+archive and the directory, a digit switches the selected window to
+another view.  In evil's normal state the digits are counts, so =g t=
+("go to") and a letter do instead; there =g t= no longer goes to the
+next tab, while =g T= still goes to the previous one.
+
+| Key | Evil normal state | Opens                  | Command                 |
+|-----+-------------------+------------------------+-------------------------|
+| =1= | =g t r=           | the Reading Room       | =elfeed-calm=           |
+| =2= | =g t d=           | the directory          | =elfeed-calm-directory= |
+| =3= | =g t e=           | Elfeed's search buffer | =elfeed-search=         |
+| =4= | =g t f=           | Favorites              | =elfeed-calm-favorites= |
+| =5= | =g t s=           | Saved                  | =elfeed-calm-saved=     |
+
+=6= and =g t h= are kept for Highlights, still to come; until then =6=
+is a digit argument, as in other special buffers.  Each view has a buffer of its
+own, so it keeps its point and folds while you are elsewhere, and
+switching to a view redraws it from the database, keeping your place.
+=3= is Elfeed's own timeline, with Elfeed's own keys and filter.
+
+Favorites and Saved list feeds with the Reading Room's headings and
+articles, and have all its keys: the article and feed keys, folding,
+=g=, =G=, the tier keys, =d= and the switches.
+
+*** Favorites
+
+=4= (=M-x elfeed-calm-favorites=) shows the Reading Room narrowed to
+the Favorites tier: the same feeds, in the same recency order, each
+with its latest articles not excluded by its rules, without the tier
+heading.  A feed taken out of Favorites with =*=, =<=, =t= or =m= leaves
+the view at once, and point goes to the next feed's heading, or the
+one before if it was the last.
+
+*** Saved
+
+=5= (=M-x elfeed-calm-saved=) lists every stored article tagged
+=saved=, under a heading for each feed with any, however many there
+are and however old.  It lists them whatever the feed's tier, even the
+Library, whatever its [[*Exclusion rules][exclusion rules]], and even for a feed no longer
+subscribed.  Each feed's saved articles are newest first, its heading
+shows the age of the newest, and the feeds come in that order, newest
+first.
+
+For now, tag an article =saved= with Elfeed's own commands: =+ saved
+RET= in Elfeed's search buffer or article view.  Removing the tag the
+same way, with =-=, takes it out of Saved at the next =g=.
 
 ** Exclusion rules
 

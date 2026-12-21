@@ -43,6 +43,20 @@
 ;; archives; t away from any feed reads one among all subscriptions,
 ;; Library ones included, to bring it back.
 ;;
+;; Favorites and Saved are views of their own, in buffers of their own
+;; with their own point and folds, and the keys of the Reading Room.
+;; Favorites is the Reading Room narrowed to the Favorites tier.  Saved
+;; lists every stored article tagged saved, which for now is set with
+;; Elfeed's + in its search or article view: under a heading per feed
+;; with any, all of them newest first, whatever the feed's tier and
+;; rules and even if it is no longer subscribed, the feeds in the order
+;; of their newest saved article.
+;;
+;; In every view of the package, 1 opens the Reading Room, 2 the
+;; directory, 3 Elfeed's search buffer, 4 Favorites and 5 Saved; in
+;; evil's normal state, where the digits are counts, g t and a letter
+;; do: r, d, e, f and s.  6 and g t h are kept for Highlights, to come.
+;;
 ;; RET on a feed's heading opens its archive: every stored article of
 ;; the feed, newest first under a heading per month, shown a page of
 ;; `elfeed-calm-archive-page-size' articles at a time.  / narrows it
@@ -163,14 +177,16 @@ Regular, the default, is stored as no tier at all, nil.")
 
 (cl-defstruct (elfeed-calm-group (:constructor elfeed-calm-group-create)
                                  (:copier nil))
-  "One subscribed feed as shown in the Reading Room or the directory.
+  "One feed as shown in a view of the package, such as the Reading Room.
 FEED-ID is the Elfeed feed ID, TITLE the display title, TIER the
 feed's tier as stored, see `elfeed-calm--tiers', and RULES its
 `elfeed-calm-rules'.  DATE is the publication time of the feed's
 newest entry that no rule excludes, or nil without one.  ENTRIES are
 the feed's newest `elfeed-calm-articles-per-feed' entries that no rule
 excludes, or its newest one if it is Casual, newest first.  EXCLUDED
-is non-nil if a rule excluded one of the entries looked at."
+is non-nil if a rule excluded one of the entries looked at.  In
+Saved, DATE and ENTRIES are those of the feed's saved entries, all of
+them, instead."
   feed-id title tier rules date entries excluded)
 
 (defun elfeed-calm--words (entry)
@@ -211,6 +227,15 @@ otherwise.  ENTRY's content is read only if no other rule excludes it."
                           (`(longer-than . ,limit) (> (words) limit)))
                    return (cons rule (words)))))))
 
+(defun elfeed-calm--group (id)
+  "Return a new group for the feed with ID, without entries."
+  (let ((feed (elfeed-db-get-feed id)))
+    (elfeed-calm-group-create
+     :feed-id id
+     :title (or (elfeed-meta feed :title) (elfeed-feed-title feed) id)
+     :tier (elfeed-meta feed :elfeed-calm-tier)
+     :rules (alist-get id elfeed-calm-rules nil nil #'equal))))
+
 (defun elfeed-calm-groups (&optional alphabetical)
   "Return a group for every subscribed feed, in Reading Room order.
 Favorites come first, then Regular, Casual and Library feeds.  Within
@@ -226,20 +251,11 @@ entries whose feed ID is ACCOUNT::FEED-URL."
   ;; GROUPS maps a feed ID to its group, or to nil when the feed's
   ;; entries belong to no subscription.
   (let ((groups (make-hash-table :test #'equal))
-        (create (lambda (id)
-                  (let ((feed (elfeed-db-get-feed id)))
-                    (elfeed-calm-group-create
-                     :feed-id id
-                     :title (or (elfeed-meta feed :title)
-                                (elfeed-feed-title feed)
-                                id)
-                     :tier (elfeed-meta feed :elfeed-calm-tier)
-                     :rules (alist-get id elfeed-calm-rules nil nil #'equal)))))
         accounts)
     (dolist (url (elfeed-feed-list t))
       (if (string-match-p "\\`[^:+]+\\+[^:+]+:" url)
           (push url accounts)
-        (puthash url (funcall create url) groups)))
+        (puthash url (elfeed-calm--group url) groups)))
     ;; Visit newest first, so the first entry seen per feed is its newest.
     (elfeed-db-visit (entry)
       (let* ((id (elfeed-entry-feed-id entry))
@@ -248,7 +264,7 @@ entries whose feed ID is ACCOUNT::FEED-URL."
           (setq group (puthash id
                                (when (member (car (split-string id "::"))
                                              accounts)
-                                 (funcall create id))
+                                 (elfeed-calm--group id))
                                groups)))
         ;; A group needs entries until it has a date and its slots are
         ;; full; its rules are tried only on the entries it needs.
@@ -282,6 +298,28 @@ entries whose feed ID is ACCOUNT::FEED-URL."
                              (cl-position (elfeed-calm-group-tier group)
                                           elfeed-calm--tiers :key #'cdr))))))
 
+(defun elfeed-calm--saved-groups ()
+  "Return a group for every feed with a stored entry tagged `saved'.
+Each group's entries are all the feed's entries tagged `saved', newest
+first, whatever the feed's tier and `elfeed-calm-rules', and its date
+that of the newest.  Feeds no longer subscribed are included.  Groups
+are in the order of their dates, newest first, ties in the order
+Elfeed visits the entries, that of its search buffer."
+  (let (groups)
+    ;; Visit newest first, so groups are met in the order they are shown.
+    (elfeed-db-visit (entry)
+      (when (memq 'saved (elfeed-entry-tags entry))
+        (let* ((feed-id (elfeed-entry-feed-id entry))
+               (group (cl-find feed-id groups
+                               :key #'elfeed-calm-group-feed-id
+                               :test #'equal)))
+          (unless group
+            (setq group (elfeed-calm--group feed-id))
+            (setf (elfeed-calm-group-date group) (elfeed-entry-date entry))
+            (push group groups))
+          (cl-callf append (elfeed-calm-group-entries group) (list entry)))))
+    (nreverse groups)))
+
 (defun elfeed-calm--heading (prefix group)
   "Return the heading line of GROUP, its age aligned to the right edge.
 The line starts with PREFIX, then the title.  The age, if GROUP has
@@ -307,7 +345,7 @@ shrinks to nothing when the window is too narrow."
    "\n"))
 
 (defvar-local elfeed-calm--groups nil
-  "The groups shown in the Reading Room or directory in this buffer, in order.")
+  "The groups shown in this buffer's view, outside an archive, in order.")
 
 (defvar-local elfeed-calm--folded nil
   "The feed IDs of the feeds folded in this buffer.")
@@ -544,8 +582,25 @@ has none."
                            'elfeed-calm-feed-id
                            (elfeed-calm-group-feed-id group)))))))
 
+(defun elfeed-calm--draw-feeds (title groups empty &optional sections)
+  "Insert the view TITLE with GROUPS, each feed's heading after a blank line.
+Without GROUPS, say EMPTY instead.  If SECTIONS is non-nil, insert
+the groups under a heading per tier once any is not Regular."
+  (let ((insert (lambda (group)
+                  (insert "\n")
+                  (elfeed-calm--insert-group group))))
+    (setq elfeed-calm--groups groups)
+    (insert (propertize title 'face 'elfeed-calm-title) "\n")
+    (unless groups
+      (insert "\n" empty "\n"))
+    (if sections
+        (elfeed-calm--insert-sections groups insert)
+      (mapc insert groups))))
+
 (defun elfeed-calm--redraw (&rest _)
-  "Redraw the Reading Room, archive or directory here from the database.
+  "Redraw this view of the package from the database.
+The view is the Reading Room, Favorites, Saved, an archive or the
+directory.
 The buffer's point and that of every window showing it stay on the
 same article or feed, as found by `elfeed-calm--line-finder', and each
 window keeps that line on its screen row."
@@ -561,20 +616,29 @@ window keeps that line on its screen row."
       (elfeed-calm--draw-archive))
      ((derived-mode-p 'elfeed-calm-directory-mode)
       (elfeed-calm--draw-directory))
+     ((derived-mode-p 'elfeed-calm-favorites-mode)
+      (elfeed-calm--draw-feeds
+       "Favorites"
+       (cl-remove-if-not (lambda (group)
+                           (eq (elfeed-calm-group-tier group) 'favorites))
+                         (elfeed-calm-groups))
+       (concat "No Favorites.  "
+               "Make a feed one with * in the Reading Room or directory.")))
+     ((derived-mode-p 'elfeed-calm-saved-mode)
+      (elfeed-calm--draw-feeds
+       "Saved" (elfeed-calm--saved-groups)
+       (concat "No saved articles.  "
+               "Tag one saved with + in Elfeed's search or article view.")))
      (t
-      (let* ((groups (elfeed-calm-groups))
-             (listed (cl-remove 'library groups :key #'elfeed-calm-group-tier)))
-        (setq elfeed-calm--groups listed)
-        (insert (propertize "Reading Room" 'face 'elfeed-calm-title) "\n")
-        (cond ((null groups)
-               (insert "\nNo subscriptions.  Add feed URLs to `elfeed-feeds'.\n"))
-              ((null listed)
-               (insert "\nEvery subscription is in the Library.  "
-                       "Bring one back with t, or from the directory (d).\n")))
-        (elfeed-calm--insert-sections listed
-                                      (lambda (group)
-                                        (insert "\n")
-                                        (elfeed-calm--insert-group group))))))
+      (let ((groups (elfeed-calm-groups)))
+        (elfeed-calm--draw-feeds
+         "Reading Room"
+         (cl-remove 'library groups :key #'elfeed-calm-group-tier)
+         (if groups
+             (concat "Every subscription is in the Library.  "
+                     "Bring one back with t, or from the directory (d).")
+           "No subscriptions.  Add feed URLs to `elfeed-feeds'.")
+         t))))
     ;; Selecting a window moves the buffer's point, so it goes last.
     (pcase-dolist (`(,window ,finder ,row) places)
       (with-selected-window window
@@ -583,7 +647,7 @@ window keeps that line on its screen row."
     (goto-char (funcall finder))))
 
 (defun elfeed-calm--dim (&optional entries unread)
-  "Dim read articles' lines in every Reading Room and archive, undim the rest.
+  "Dim read articles' lines in every view of the package, undim the rest.
 Elfeed runs its tag hooks before it changes tags: ENTRIES are about to
 be marked unread if UNREAD is non-nil, or read otherwise.  The cost
 grows with the number of ENTRIES plus that of article lines."
@@ -614,12 +678,12 @@ grows with the number of ENTRIES plus that of article lines."
                 (forward-line 1)))))))))
 
 (defun elfeed-calm--tag-hook (entries tags)
-  "Undim ENTRIES in every Reading Room and archive if TAGS has `unread'."
+  "Undim ENTRIES in every view of the package if TAGS has `unread'."
   (when (memq 'unread tags)
     (elfeed-calm--dim entries t)))
 
 (defun elfeed-calm--untag-hook (entries tags)
-  "Dim ENTRIES in every Reading Room and archive if TAGS has `unread'."
+  "Dim ENTRIES in every view of the package if TAGS has `unread'."
   (when (memq 'unread tags)
     (elfeed-calm--dim entries)))
 
@@ -645,10 +709,18 @@ grows with the number of ENTRIES plus that of article lines."
   ">" #'elfeed-calm-promote-feed
   "<" #'elfeed-calm-demote-feed
   "*" #'elfeed-calm-toggle-favorite
-  "m" #'elfeed-calm-move-to-library)
+  "m" #'elfeed-calm-move-to-library
+  ;; 6 stays a digit argument, for Highlights to come.
+  "1" #'elfeed-calm
+  "2" #'elfeed-calm-directory
+  "3" #'elfeed-search
+  "4" #'elfeed-calm-favorites
+  "5" #'elfeed-calm-saved)
 
 (define-derived-mode elfeed-calm-mode special-mode "Elfeed-Calm"
-  "Major mode for the Elfeed Reading Room, and parent of the archive's.
+  "Major mode for the Elfeed Reading Room, and parent of the other views'.
+The other views are Favorites, Saved, a feed's archive and the
+directory.
 Each heading line carries its feed ID in the `elfeed-calm-feed-id'
 text property, and each article line its entry ID in the
 `elfeed-calm-entry-id' text property.  A folded feed's article lines
@@ -720,6 +792,19 @@ titles within a tier.  Each feed's line carries its feed ID in the
 
 \\{elfeed-calm-directory-mode-map}")
 
+(define-derived-mode elfeed-calm-favorites-mode elfeed-calm-mode
+  "Elfeed-Calm-Favorites"
+  "Major mode for Favorites, the Reading Room narrowed to the Favorites tier.
+
+\\{elfeed-calm-favorites-mode-map}")
+
+(define-derived-mode elfeed-calm-saved-mode elfeed-calm-mode
+  "Elfeed-Calm-Saved"
+  "Major mode for Saved, which lists every stored article tagged `saved'.
+Each is under the heading of its feed, whatever the feed's tier and rules.
+
+\\{elfeed-calm-saved-mode-map}")
+
 (declare-function evil-define-key* "evil-core")
 
 ;; In evil's normal state, which shadows the keys above, the Reading
@@ -746,6 +831,12 @@ titles within a tier.  Each feed's line carries its feed ID in the
     "<" #'elfeed-calm-demote-feed
     "*" #'elfeed-calm-toggle-favorite
     "m" #'elfeed-calm-move-to-library
+    ;; The digits stay evil's counts, and g t goes to a view, not a tab.
+    "gtr" #'elfeed-calm
+    "gtd" #'elfeed-calm-directory
+    "gte" #'elfeed-search
+    "gtf" #'elfeed-calm-favorites
+    "gts" #'elfeed-calm-saved
     "q" #'quit-window
     "ZZ" #'quit-window
     "ZQ" #'quit-window)
@@ -1016,13 +1107,15 @@ update because one is already running."
   (elfeed-update))
 
 (defun elfeed-calm-set-tier (feed-id tier)
-  "Put the feed with FEED-ID in TIER and redraw the Reading Room or directory.
+  "Put the feed with FEED-ID in TIER and redraw this view.
 TIER is the symbol of a tier in `elfeed-calm--tiers', nil for Regular.
 It is stored in the feed's `elfeed-meta' under :elfeed-calm-tier, part
 of the database index that Elfeed saves.  Point stays on its article
 or feed, as on \\<elfeed-calm-mode-map>\\[revert-buffer], on the same screen row.
-If the feed goes to the Library from the Reading Room, point moves to
-the heading of the feed after it, or else of the one before it.
+If the feed was on this line and leaves the view, as one sent to the
+Library leaves the Reading Room or one taken out of Favorites leaves
+Favorites, point moves to the heading of the feed after it, or else
+of the one before it.
 
 Interactively, act on the feed whose heading, article or directory
 line is on this line, or else read any subscribed feed with
@@ -1041,14 +1134,14 @@ tiers in an archive."
                        elfeed-calm--tiers))))
    elfeed-calm-mode)
   (let ((row (elfeed-calm--row (pos-bol)))
-        (ids (mapcar #'elfeed-calm-group-feed-id elfeed-calm--groups)))
-    (when (and (eq tier 'library) (equal feed-id (elfeed-calm--line-feed))
-               (not (derived-mode-p 'elfeed-calm-directory-mode)))
+        (ids (mapcar #'elfeed-calm-group-feed-id elfeed-calm--groups))
+        (here (equal feed-id (elfeed-calm--line-feed))))
+    (setf (elfeed-meta (elfeed-db-get-feed feed-id) :elfeed-calm-tier) tier)
+    (elfeed-calm--redraw)
+    (when (and here (not (elfeed-calm--find 'elfeed-calm-feed-id feed-id)))
       (when-let* ((next (or (cadr (member feed-id ids))
                             (cadr (member feed-id (reverse ids))))))
         (goto-char (elfeed-calm--find 'elfeed-calm-feed-id next))))
-    (setf (elfeed-meta (elfeed-db-get-feed feed-id) :elfeed-calm-tier) tier)
-    (elfeed-calm--redraw)
     (elfeed-calm--scroll row)))
 
 (defun elfeed-calm--tier-group (read)
@@ -1241,7 +1334,7 @@ already.  With prefix argument KILL, kill the article's buffer."
 ;; Archive commands
 
 (defun elfeed-calm-archive-quit ()
-  "Quit the archive and return to the Reading Room or directory it came from.
+  "Quit the archive and return to the view it came from.
 Select the window it was opened from, show that view there and move
 to the feed's heading or line, on the screen row it was on.  Without
 the view, just quit."
@@ -1420,13 +1513,10 @@ the database as \\<elfeed-calm-mode-map>\\[revert-buffer] does."
   (interactive)
   (let ((from (current-buffer))
         (window (selected-window)))
-    (switch-to-buffer "*elfeed-calm-directory*")
-    (unless (derived-mode-p 'elfeed-calm-directory-mode)
-      (elfeed-calm-directory-mode))
+    (elfeed-calm--switch "*elfeed-calm-directory*" #'elfeed-calm-directory-mode)
     (unless (eq from (current-buffer))
       (setq elfeed-calm--room from
-            elfeed-calm--window window))
-    (elfeed-calm--redraw)))
+            elfeed-calm--window window))))
 
 (defun elfeed-calm-directory-quit ()
   "Quit the directory and return to the buffer it was opened from.
@@ -1435,16 +1525,38 @@ its point where it was.  Without the buffer, just quit."
   (interactive nil elfeed-calm-directory-mode)
   (elfeed-calm--return #'ignore))
 
+(defun elfeed-calm--switch (name mode)
+  "Show the buffer NAME in the selected window in MODE, and redraw it."
+  (switch-to-buffer name)
+  (unless (eq major-mode mode)
+    (funcall mode))
+  (elfeed-calm--redraw))
+
 ;;;###autoload
 (defun elfeed-calm ()
   "Open the Reading Room, which lists subscribed Elfeed feeds by recency.
 If it is open already, redraw it from the database as
 \\<elfeed-calm-mode-map>\\[revert-buffer] does."
   (interactive)
-  (switch-to-buffer (get-buffer-create "*elfeed-calm*"))
-  (unless (derived-mode-p 'elfeed-calm-mode)
-    (elfeed-calm-mode))
-  (elfeed-calm--redraw))
+  (elfeed-calm--switch "*elfeed-calm*" #'elfeed-calm-mode))
+
+;;;###autoload
+(defun elfeed-calm-favorites ()
+  "Open Favorites, the Reading Room narrowed to the feeds in that tier.
+It has a buffer of its own, with its own point and folds.  If it is
+open already, redraw it from the database as
+\\<elfeed-calm-mode-map>\\[revert-buffer] does."
+  (interactive)
+  (elfeed-calm--switch "*elfeed-calm-favorites*" #'elfeed-calm-favorites-mode))
+
+;;;###autoload
+(defun elfeed-calm-saved ()
+  "Open Saved, which lists every stored article tagged `saved' by feed.
+It lists them whatever the feed's tier and rules, and for feeds no
+longer subscribed too.  If it is open already, redraw it from the
+database as \\<elfeed-calm-mode-map>\\[revert-buffer] does."
+  (interactive)
+  (elfeed-calm--switch "*elfeed-calm-saved*" #'elfeed-calm-saved-mode))
 
 (provide 'elfeed-calm)
 ;;; elfeed-calm.el ends here

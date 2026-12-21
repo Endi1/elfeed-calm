@@ -91,7 +91,7 @@ Use a prolific feed, a feed last updated over a year ago, two feeds with identic
 
 ** Phase 4: Additional views and capture
 
-- [ ] 14. Offer quick switches: =1= Reading Room, =2= Directory, =3= Timeline (standard Elfeed search), =4= Favorites, =5= Saved. Reserve =6= for Highlights. Reuse navigation and presentation across custom views.
+- [X] 14. Offer quick switches: =1= Reading Room, =2= Directory, =3= Timeline (standard Elfeed search), =4= Favorites, =5= Saved. Reserve =6= for Highlights. Reuse navigation and presentation across custom views. Deviations: in evil's normal state the digits stay counts, so the switches are =g t= and a letter there, =r= Reading Room, =d= Directory, =e= Timeline, =f= Favorites and =s= Saved, with =g t h= kept for Highlights; =g t= no longer goes to the next tab in these views. The switches work in the package's own views only; nothing is bound in Elfeed's search buffer, from which =q= returns to the view =3= was pressed in. Favorites and Saved are views of their own (=M-x elfeed-calm-favorites=, =M-x elfeed-calm-saved=), each in its own buffer with its own point and folds. Saved lists every stored article tagged =saved= under its feed, whatever the feed's tier and rules and for feeds no longer subscribed; until item 15 the tag is set with Elfeed's own =+=.
 - [ ] 15. Toggle the ordinary Elfeed =saved= tag with =s=. Saved articles remain accessible even after falling out of the latest N or moving a feed to Library.
 - [ ] 16. Support Org capture of an article link, selected quotation or associated note. Reuse existing link support where available. Keep Org-roam optional.
 
