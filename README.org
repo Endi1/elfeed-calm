@@ -72,6 +72,7 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 | =u=       | =u=                   | Toggle the article's =unread= tag, then go to the next one |
 | =s=       | =s=                   | Toggle the article's =saved= tag, marking its line with ★  |
 | =x=       | =x=                   | Add a rule excluding the article to its feed's rules       |
+| =c=       | =c=                   | Capture the article with =org-capture=                     |
 | =TAB=     | =TAB=                 | Fold or unfold the current feed                            |
 | =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
 | =g=       |                       | Redraw from the database, keeping your place               |
@@ -86,8 +87,9 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 
 With [[https://github.com/emacs-evil/evil][evil]], the second column applies in normal state, which
 shadows the first.  It follows evil-collection's conventions and leaves
-=j=, =k=, =SPC= and evil's other keys to evil, except the tier keys
-and =s=, which replace evil's =t=, =>=, =<=, =*=, =m= and =s= there.
+=j=, =k=, =SPC= and evil's other keys to evil, except the tier keys,
+=s= and =c=, which replace evil's =t=, =>=, =<=, =*=, =m=, =s= and =c=
+there.
 Without evil, =<= and =>= set tiers instead of going to the start or
 end of the buffer.
 
@@ -236,12 +238,12 @@ says so when nothing matches, with point back on the title at the top.
 again.  The Elfeed search buffer and its filter stay as they are.
 
 Articles in the archive work as in the Reading Room, with the same
-keys: =RET=, =SPC=, =b=, =u=, =s= and =x= open, preview, browse,
-toggle read, save and exclude them, in the Filtered section too, and
-read and saved status follow along in place in the archive and every
-other view.  From an article opened there, next and previous walk the
-archive's articles, across months and pages and only those matching
-its filter, and quitting returns to the archive.
+keys: =RET=, =SPC=, =b=, =u=, =s=, =x= and =c= open, preview, browse,
+toggle read, save, exclude and capture them, in the Filtered section
+too, and read and saved status follow along in place in the archive
+and every other view.  From an article opened there, next and previous
+walk the archive's articles, across months and pages and only those
+matching its filter, and quitting returns to the archive.
 
 | Key       | Evil normal state     | Action in the archive                                |
 |-----------+-----------------------+------------------------------------------------------|
@@ -555,6 +557,34 @@ after the custom file is loaded takes precedence there, so keep the
 rules in one place.  Like any rule, these hide only: no entry is
 deleted, tagged or marked read.
 
+** Org links and capture
+
+In every view of the package, =org-store-link= on an article's line
+stores the link Elfeed stores from its own article view:
+=elfeed:FEED-ID#ENTRY-ID=, described by the article's title, which
+opens the article in Elfeed's article view when followed.
+
+=c= on an article, in evil's normal state too, runs =org-capture= with
+that link as =%a=.  The =%:= properties, such as =%:title= and
+=%:feed-title=, are listed in the documentation of
+=elfeed-link-store-link=.  For instance:
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org-capture
+  (add-to-list 'org-capture-templates
+               '("r" "Reading note" entry (file "~/org/reading.org")
+                 "* %:title\n%a from %:feed-title\n%i%?")))
+#+end_src
+
+=c= leaves the article read or unread as it was, and the view comes back
+once the capture is finished or aborted.
+
+To capture a quotation as =%i=, select it in the article, opened with
+=RET= or =SPC=, and run =org-capture= there.
+
+Org-roam's capture commands go through =org-capture=, so they get the
+same link; the package needs neither Org-roam nor, until then, Org.
+
 * Tests
 
 The end-to-end suite runs in batch mode against a temporary database,
@@ -576,5 +606,6 @@ command line:
 make check EMACS=/path/to/emacs ELFEED_DIR=/path/to/elfeed COMPAT_DIR=/path/to/compat EVIL_DIR=/path/to/evil
 #+end_src
 
-Tested with GNU Emacs 30.2, Elfeed 4.2.1 (commit f69b4da) and Elfeed
-20261114.2045 (commit d76d436), compat 31.1.0.0 and evil 20261116.845.
+Tested with GNU Emacs 30.2 and its Org 9.7.11, Elfeed 4.2.1 (commit
+f69b4da) and Elfeed 20261114.2045 (commit d76d436), compat 31.1.0.0 and
+evil 20261116.845.

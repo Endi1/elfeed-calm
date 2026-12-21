@@ -99,6 +99,12 @@
 ;; e in an archive edits or removes the rule that excludes an article;
 ;; both save the option with `customize-save-variable'.
 ;;
+;; c on an article in any view of the package runs `org-capture', and
+;; `org-store-link' there stores Elfeed's link to the article, with its
+;; properties for the template.  A quotation, %i, is captured from the
+;; article itself.  Org-roam's capture goes through `org-capture' too;
+;; the package needs neither Org-roam nor, until then, Org.
+;;
 ;; Subscriptions are the feeds in `elfeed-feeds'.  An elfeed-protocol
 ;; account in that list (Fever, ownCloud News and so on) stands for the
 ;; feeds it has delivered entries for, whose IDs are ACCOUNT::FEED-URL.
@@ -718,6 +724,7 @@ with the number of ENTRIES plus that of article lines."
   "u" #'elfeed-calm-toggle-unread
   "s" #'elfeed-calm-toggle-saved
   "x" #'elfeed-calm-exclude
+  "c" #'elfeed-calm-capture
   "TAB" #'elfeed-calm-toggle-feed
   "<backtab>" #'elfeed-calm-toggle-all-feeds
   "G" #'elfeed-calm-update
@@ -846,6 +853,7 @@ line, without its ★, until the next redraw.
     "u" #'elfeed-calm-toggle-unread
     "s" #'elfeed-calm-toggle-saved
     "x" #'elfeed-calm-exclude
+    "c" #'elfeed-calm-capture
     "gr" #'elfeed-calm-update
     "d" #'elfeed-calm-directory
     "t" #'elfeed-calm-set-tier
@@ -1109,6 +1117,35 @@ feed's tier and rules."
     (if (elfeed-tagged-p 'saved entry)
         (elfeed-untag entry 'saved)
       (elfeed-tag entry 'saved))))
+
+(declare-function elfeed-link-store-link "elfeed-link")
+(declare-function org-link-set-parameters "ol")
+
+(defun elfeed-calm-store-link ()
+  "Store an Org link to the article on this line of a view of the package.
+Store the link and properties `elfeed-link-store-link' stores from
+Elfeed's article view.  Elsewhere, return nil."
+  (when-let* (((derived-mode-p 'elfeed-calm-mode))
+              (id (get-text-property (pos-bol) 'elfeed-calm-entry-id)))
+    (require 'elfeed-link)
+    (let ((major-mode 'elfeed-show-mode)
+          (elfeed-show-entry (elfeed-db-get-entry id)))
+      (elfeed-link-store-link))))
+
+;; A link type that only stores links, of Elfeed's elfeed: type.
+(with-eval-after-load 'ol
+  (org-link-set-parameters "elfeed-calm" :store #'elfeed-calm-store-link))
+
+(defun elfeed-calm-capture ()
+  "Capture the article on this line with `org-capture'.
+The template's %a and %: properties are the article's, from
+`elfeed-calm-store-link'.  A prefix argument is `org-capture''s.
+
+To capture a quotation as %i, select it in the article, opened with
+\\[elfeed-calm-open], and run `org-capture' there."
+  (interactive nil elfeed-calm-mode)
+  (elfeed-calm--entry)
+  (call-interactively #'org-capture))
 
 (defvar-local elfeed-calm--fetching nil
   "Non-nil while the buffer waits for the fetch `elfeed-calm-update' began.")

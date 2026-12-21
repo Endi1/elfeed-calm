@@ -13,6 +13,7 @@
 (require 'elfeed-search)
 (require 'elfeed-calm)
 (require 'evil)
+(require 'org-capture)
 
 (defvar elfeed-calm-test--now nil
   "The fixture's current time, fixed so that entry dates can tie.
@@ -3556,6 +3557,116 @@ again."
     (should (equal (elfeed-calm-test--line) "★ Weekly Notes post 3"))
     (execute-kbd-macro (kbd "RET"))
     (should (string-prefix-p "Title: Weekly Notes post 3\n" (buffer-string)))))
+
+;;; Org links and capture
+
+(defconst elfeed-calm-test--journal
+  "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss"
+  "The feed ID of the fixture's Served Journal.")
+
+(defun elfeed-calm-test--journal-link (n)
+  "Return Elfeed's Org link to the Nth article of Served Journal."
+  (format "elfeed:%s#%s/post-%d"
+          elfeed-calm-test--journal elfeed-calm-test--journal n))
+
+(defun elfeed-calm-test--capture (keys)
+  "Press KEYS, which capture with template a, and return the notes filed.
+Template a files an entry with the article's title, link, feed and
+quotation, then the note typed, in notes.org in the database
+directory, which it saves.  Org sets no bookmark."
+  (let* ((file (expand-file-name "notes.org" elfeed-db-directory))
+         (org-capture-templates
+          `(("a" "Article" entry (file ,file)
+             "* %:title\n%a from %:feed-title\n%i%?" :kill-buffer t)))
+         (org-capture-bookmark nil))
+    (execute-kbd-macro keys)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (buffer-string))))
+
+(ert-deftest elfeed-calm-test-capture-article ()
+  "c on an article's line captures it with `org-capture'.
+Off an article, Org has no link to store and c captures nothing.  On
+one, the template gets Elfeed's link to it as %a, the feed's title as
+%:feed-title and the note typed at %?.  Afterwards the view is as it
+was, the article still unread.  c works in an archive too, a prefix
+argument is `org-capture''s, and the link in the notes opens the
+article in Elfeed's article view."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "▾ Served Journal  1d")
+    (should (equal (should-error (call-interactively #'org-store-link))
+                   '(user-error "No method for storing a link from this buffer")))
+    (should (equal (should-error (elfeed-calm-test--capture (kbd "c a")))
+                   '(user-error "No article on this line")))
+    (elfeed-calm-test--goto "  Served Journal post 1")
+    (forward-char 4)
+    (let ((pos (point)))
+      (should (equal (elfeed-calm-test--capture
+                      (vconcat (kbd "c a") "Worth a reread." (kbd "C-c C-c")))
+                     (format "* Served Journal post 1
+[[%s][Served Journal post 1]] from Served Journal
+Worth a reread.
+" (elfeed-calm-test--journal-link 1))))
+      (should (equal (buffer-name) "*elfeed-calm*"))
+      (should (= (point) pos))
+      (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+      (should (elfeed-tagged-p
+               'unread (elfeed-calm-test--entry elfeed-calm-test--journal 1))))
+    (elfeed-calm-test--goto "▾ Served Journal  1d")
+    (execute-kbd-macro (kbd "RET"))
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (should (string-search (elfeed-calm-test--journal-link 2)
+                           (elfeed-calm-test--capture (kbd "c a C-c C-c"))))
+    (elfeed-calm-test--capture (kbd "C-u c a"))
+    (unwind-protect
+        (progn
+          (should (equal (buffer-name) "notes.org"))
+          (search-forward "[[elfeed:")
+          (org-open-at-point)
+          (should (equal (buffer-name) "*elfeed-entry*"))
+          (should (string-prefix-p "Title: Served Journal post 1\n"
+                                   (buffer-string))))
+      (kill-buffer "notes.org"))))
+
+(ert-deftest elfeed-calm-test-capture-quotation ()
+  "A quotation selected in an article opened from a view is captured as %i."
+  (elfeed-calm-test-with-fixture
+    (let ((entry (elfeed-calm-test--entry elfeed-calm-test--journal 1)))
+      (setf (elfeed-entry-content entry)
+            (elfeed-ref "Some sentences are worth keeping.")))
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Served Journal post 1")
+    (execute-kbd-macro (kbd "RET"))
+    (should elfeed-calm-article-mode)
+    ;; In place of Elfeed's autoloads, which store links in its article view.
+    (require 'elfeed-link)
+    ;; Batch mode starts without the region of an interactive session.
+    (let ((transient-mark-mode t))
+      (search-forward "Some sentences")
+      (push-mark (match-beginning 0) t t)
+      (search-forward "keeping.")
+      (should (equal (elfeed-calm-test--capture
+                      (kbd "M-x org-capture RET a C-c C-c"))
+                     (format "* Served Journal post 1
+[[%s][Served Journal post 1]] from Served Journal
+Some sentences are worth keeping.
+" (elfeed-calm-test--journal-link 1)))))))
+
+(ert-deftest elfeed-calm-test-capture-evil-normal-state ()
+  "With `evil-mode', c captures the article in normal state too."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (progn
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (should (eq evil-state 'normal))
+          (elfeed-calm-test--goto "  Served Journal post 1")
+          (should (string-search (elfeed-calm-test--journal-link 1)
+                                 (ignore-error quit
+                                   (elfeed-calm-test--capture
+                                    (kbd "c a C-c C-c"))))))
+      (evil-mode -1))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here
