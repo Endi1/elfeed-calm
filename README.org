@@ -70,6 +70,7 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 | =SPC=     | =g O=                 | Preview the article in another window, leaving it unread   |
 | =b=       | =g o=, =g x=          | Open the article's link with =browse-url= and mark it read |
 | =u=       | =u=                   | Toggle the article's =unread= tag, then go to the next one |
+| =x=       | =x=                   | Add a rule excluding the article to its feed's rules       |
 | =TAB=     | =TAB=                 | Fold or unfold the current feed                            |
 | =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
 | =g=       |                       | Redraw from the database, keeping your place               |
@@ -228,7 +229,8 @@ says so when nothing matches, with point back on the title at the top.
 again.  The Elfeed search buffer and its filter stay as they are.
 
 Articles in the archive work as in the Reading Room, with the same
-keys: =RET=, =SPC=, =b= and =u= open, preview, browse and toggle them,
+keys: =RET=, =SPC=, =b=, =u= and =x= open, preview, browse, toggle and
+exclude them,
 and read status follows along in place in the archive and every
 Reading Room.  From an article opened there, next and previous walk the
 archive's articles, across months and pages and only those matching
@@ -249,7 +251,8 @@ its filter, and quitting returns to the archive.
 =S-TAB= and =j= do nothing in the archive, and the tier keys say that
 tiers are not set there.  =g= re-reads the feed with the current
 filter and keeps point on its article, month heading or line of older
-articles, on the same row, showing at least a page and,
+articles, or on the heading of the month or section an article no
+longer listed there was under, on the same row, showing at least a page and,
 if the last article shown still matches, everything down to it.  =q=
 returns to the window and Reading Room, or directory, the archive was
 opened from, with point on the feed's heading or line on the row it
@@ -387,8 +390,8 @@ stored content once its HTML tags are removed; an article without
 content has none, so a =shorter-than= rule excludes it.  Rules belong
 to one feed ID and never affect another feed, even one of the same
 title; rules for a feed you are not subscribed to do nothing.  Set the
-option from Lisp as above or with =M-x customize-option RET
-elfeed-calm-rules=.
+option from Lisp as above, with =M-x customize-option RET
+elfeed-calm-rules=, or from an article with =x= and =e=, below.
 
 A feed ID is the feed's URL as written in =elfeed-feeds=.  A feed of
 an elfeed-protocol account has the ID =ACCOUNT::FEED-URL=, such as
@@ -455,10 +458,42 @@ Filtered section.
 such as =(tag . podcast)=, and puts what you enter in its place; empty
 input removes it, and the feed's entry once it has no rules left.  A
 value =elfeed-calm-rules= does not accept, such as an invalid regexp,
-is refused.  The change lasts for this session only: save it with
-=M-x customize-option RET elfeed-calm-rules= or in your init file.
-The archive is redrawn with point on the same article; the Reading
-Room and directory follow at their next redraw.
+is refused.  The change is saved, as by =x= below.  The archive is
+redrawn with point on the same article; the Reading Room and
+directory follow at their next redraw.
+
+*** Excluding an article
+
+=x= on an article in the Reading Room or an archive (=x= in evil's
+normal state too) adds a rule excluding it to its feed's rules.  It
+first offers, with completion, rules built from the article: its
+title, each of its tags but =unread=, each of its authors and its link,
+as regexps matching them whole, such as =(title . "^Episode 40$")=, and
+one word more or fewer than its content has, as =(shorter-than . 13)=
+and =(longer-than . 11)=.  The title's rule is the default.  You then
+edit the rule chosen as Lisp, to widen ="^Episode 40$"= to
+="^Episode"=, say; input =elfeed-calm-rules= does not accept is
+refused.
+
+Before anything changes, the =*elfeed-calm-preview*= buffer shows in
+another window every stored article of the feed that the rule matches,
+newest first, each with what it matches, and asks whether to add it.
+=y= adds it after the feed's rules and redraws the view =x= was pressed
+in, point staying on the article if it is still shown, and otherwise
+going to its feed's heading in the Reading Room or its month's heading
+in an archive; other views follow at their next redraw.  =n= or =C-g=
+at any prompt changes nothing.  Either way the preview is killed and
+the windows are as they were.  To take a rule back, find an article it
+excludes under Filtered in its feed's archive (see [[*The Filtered section][The Filtered
+section]]), where =e= on it edits the rule or, with empty input, removes
+it.
+
+=x= and =e= save =elfeed-calm-rules= with =customize-save-variable=
+in your =custom-file= (or init file), as =M-x customize-option= would.
+A value set in your init file with =setopt=
+after the custom file is loaded takes precedence there, so keep the
+rules in one place.  Like any rule, these hide only: no entry is
+deleted, tagged or marked read.
 
 * Tests
 

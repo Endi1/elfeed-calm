@@ -78,7 +78,10 @@
 ;; posts are hidden stays where its newest visible post puts it.  Rules
 ;; are read when the view is drawn, so a change shows at the next g.
 ;; The archive and Elfeed's search still list every article, and
-;; nothing is deleted or marked read.
+;; nothing is deleted or marked read.  x on an article adds a rule
+;; built from it, after previewing the articles the rule matches, and
+;; e in an archive edits or removes the rule that excludes an article;
+;; both save the option with `customize-save-variable'.
 ;;
 ;; Subscriptions are the feeds in `elfeed-feeds'.  An elfeed-protocol
 ;; account in that list (Fever, ownCloud News and so on) stands for the
@@ -170,6 +173,12 @@ excludes, or its newest one if it is Casual, newest first.  EXCLUDED
 is non-nil if a rule excluded one of the entries looked at."
   feed-id title tier rules date entries excluded)
 
+(defun elfeed-calm--words (entry)
+  "Return the number of words in ENTRY's content once its markup is removed."
+  (length (split-string
+           (replace-regexp-in-string
+            "<[^>]*>" " " (or (elfeed-deref (elfeed-entry-content entry)) "")))))
+
 (defun elfeed-calm--exclusion (entry rules)
   "Return how one of RULES excludes ENTRY, or nil; see `elfeed-calm-rules'.
 The value is (RULE . VALUE) for the first title, tag, author or link
@@ -195,12 +204,7 @@ otherwise.  ENTRY's content is read only if no other rule excludes it."
                         (string-match-p regexp (or (elfeed-entry-link entry) ""))))
          when value return (cons rule value))
         (cl-flet ((words ()
-                    (with-memoization count
-                      (length (split-string
-                               (replace-regexp-in-string
-                                "<[^>]*>" " "
-                                (or (elfeed-deref (elfeed-entry-content entry))
-                                    "")))))))
+                    (with-memoization count (elfeed-calm--words entry))))
           (cl-loop for rule in rules
                    when (pcase rule
                           (`(shorter-than . ,limit) (< (words) limit))
@@ -479,9 +483,10 @@ still matches and is not excluded, down to the last one shown."
   "Return a function that finds point's line again after a redraw.
 The function returns the start of the line of the same article, month
 heading, section heading or line of older articles, or else of the
-same feed's heading; on a blank line, of the blank line above the
-feed or section heading that followed it; at the end of a buffer not
-empty, the end of the buffer; or else the first line."
+same feed's heading, or in an archive of the heading of the month or
+section the article was under; on a blank line, of the blank line
+above the feed or section heading that followed it; at the end of a
+buffer not empty, the end of the buffer; or else the first line."
   (let ((end (and (eobp) (not (bobp))))
         (line (cl-loop for property in '(elfeed-calm-entry-id
                                          elfeed-calm-month elfeed-calm-more
@@ -489,6 +494,9 @@ empty, the end of the buffer; or else the first line."
                        for value = (get-text-property (pos-bol) property)
                        when value return (list property value)))
         (feed-id (elfeed-calm--line-feed))
+        (month (when-let* ((end (previous-single-property-change
+                                 (pos-bol) 'elfeed-calm-month)))
+                 (get-text-property (1- end) 'elfeed-calm-month)))
         (next (cl-loop for property in '(elfeed-calm-feed-id
                                          elfeed-calm-section)
                        for value = (get-text-property (pos-bol 2) property)
@@ -496,7 +504,9 @@ empty, the end of the buffer; or else the first line."
     (lambda ()
       (or (cond (end (point-max))
                 ((and line (apply #'elfeed-calm--find line)))
-                (feed-id (elfeed-calm--find 'elfeed-calm-feed-id feed-id))
+                (feed-id (or (elfeed-calm--find 'elfeed-calm-feed-id feed-id)
+                             (and month
+                                  (elfeed-calm--find 'elfeed-calm-month month))))
                 (next (when-let* ((heading (apply #'elfeed-calm--find next)))
                         (1- heading))))
           (point-min)))))
@@ -626,6 +636,7 @@ grows with the number of ENTRIES plus that of article lines."
   "SPC" #'elfeed-calm-preview
   "b" #'elfeed-calm-browse-url
   "u" #'elfeed-calm-toggle-unread
+  "x" #'elfeed-calm-exclude
   "TAB" #'elfeed-calm-toggle-feed
   "<backtab>" #'elfeed-calm-toggle-all-feeds
   "G" #'elfeed-calm-update
@@ -727,6 +738,7 @@ titles within a tier.  Each feed's line carries its feed ID in the
     "go" #'elfeed-calm-browse-url
     "gx" #'elfeed-calm-browse-url
     "u" #'elfeed-calm-toggle-unread
+    "x" #'elfeed-calm-exclude
     "gr" #'elfeed-calm-update
     "d" #'elfeed-calm-directory
     "t" #'elfeed-calm-set-tier
@@ -1290,36 +1302,112 @@ is across redraws, and is folded when the archive opens."
         (delete-region (point) (+ (point) (- end start))))
       (elfeed-calm--scroll row))))
 
+(defun elfeed-calm--read-rule (prompt initial &optional removable)
+  "Read a rule of `elfeed-calm-rules' in the minibuffer as Lisp; return it.
+PROMPT is the prompt and INITIAL the text the input starts from.  If
+REMOVABLE is non-nil, empty input returns nil.  Signal a `user-error'
+for any other input that is not a rule the option's type accepts."
+  (let ((input (read-string prompt initial)))
+    (unless (and removable (string-blank-p input))
+      ;; Unreadable input gives nil, which the type refuses.
+      (let ((rule (ignore-errors (car (read-from-string input)))))
+        (unless (widget-apply (widget-convert
+                               (get 'elfeed-calm-rules 'custom-type))
+                              :match `(("" ,rule)))
+          (user-error "Not a rule: %s" input))
+        rule))))
+
 (defun elfeed-calm-edit-rule ()
   "Edit or remove the rule that excludes the article on this line.
 Read the rule in the minibuffer as a Lisp expression, starting from
 the rule as it is.  The new rule takes the old one's place in the
 feed's rules in `elfeed-calm-rules'; empty input removes it, and the
 feed too once it has no rules.  Refuse a value the option's type does
-not accept.  Set the option with `customize-set-variable', for this
-session only, then redraw the archive as
+not accept.  Set and save the option with `customize-save-variable',
+in `custom-file', then redraw the archive as
 \\<elfeed-calm-mode-map>\\[revert-buffer] does.  The Reading Room or directory
 follows at its next redraw."
   (interactive nil elfeed-calm-archive-mode)
   (let* ((old (cadr (or (assq (elfeed-calm--entry) elfeed-calm--filtered)
                         (user-error "No rule excludes this article"))))
-         (input (read-string "Rule (empty input removes it): "
-                             (prin1-to-string old)))
+         (new (elfeed-calm--read-rule "Rule (empty input removes it): "
+                                      (prin1-to-string old) t))
          (feed-id (elfeed-calm-group-feed-id elfeed-calm--feed))
          (rules (alist-get feed-id elfeed-calm-rules nil nil #'equal))
          ;; `copy-alist' copies the cells `setf' changes.
          (value (copy-alist elfeed-calm-rules)))
     (setf (alist-get feed-id value nil t #'equal)
-          (if (string-blank-p input)
-              (cl-remove old rules :test #'equal :count 1)
-            ;; Unreadable input gives nil, which the type below refuses.
-            (cl-substitute (ignore-errors (car (read-from-string input)))
-                           old rules :test #'equal :count 1)))
-    (unless (widget-apply (widget-convert (get 'elfeed-calm-rules 'custom-type))
-                          :match value)
-      (user-error "Not a rule: %s" input))
-    (customize-set-variable 'elfeed-calm-rules value)
+          (if new
+              (cl-substitute new old rules :test #'equal :count 1)
+            (cl-remove old rules :test #'equal :count 1)))
+    (customize-save-variable 'elfeed-calm-rules value)
     (elfeed-calm--redraw)))
+
+(defun elfeed-calm-exclude ()
+  "Add a rule excluding the article on this line to its feed's rules.
+First choose with completion among rules that exclude the article:
+its title, each of its tags but `unread', each of its authors and its
+link, as regexps matching them whole, and one word more or fewer than
+its content has.  The title's rule, or else the first, is the default.
+Then edit the rule chosen in the minibuffer as a Lisp expression;
+input that is not a rule is refused.
+
+Before anything changes, the buffer *elfeed-calm-preview* shows in
+another window the feed's stored articles that the rule matches, on
+its own, and asks whether to add it.  If so, add it at the end of the
+feed's rules in `elfeed-calm-rules', set and save the option with
+`customize-save-variable', in `custom-file', and redraw this view as
+\\<elfeed-calm-mode-map>\\[revert-buffer] does.  Whatever the answer, the preview's
+buffer is killed and the windows are as they were.  No entry is
+deleted, tagged or untagged."
+  (interactive nil elfeed-calm-mode)
+  (let* ((entry (elfeed-calm--entry))
+         (feed-id (elfeed-entry-feed-id entry))
+         (title (or (elfeed-meta entry :title) (elfeed-entry-title entry)))
+         (words (elfeed-calm--words entry))
+         (whole (lambda (string) (concat "^" (regexp-quote string) "$")))
+         (candidates
+          (mapcar #'prin1-to-string
+                  `(,@(unless (member title '(nil ""))
+                        `((title . ,(funcall whole title))))
+                    ,@(cl-loop for tag in (elfeed-entry-tags entry)
+                               unless (eq tag 'unread) collect (cons 'tag tag))
+                    ,@(cl-loop for author in (elfeed-meta entry :authors)
+                               for name = (plist-get author :name)
+                               when name
+                               collect (cons 'author (funcall whole name)))
+                    ,@(when-let* ((link (elfeed-entry-link entry)))
+                        `((url . ,(funcall whole link))))
+                    (shorter-than . ,(1+ words))
+                    ,@(when (> words 0)
+                        `((longer-than . ,(1- words)))))))
+         (rule (elfeed-calm--read-rule
+                "Rule: "
+                (completing-read (format-prompt "Rule to add" (car candidates))
+                                 candidates nil t nil nil (car candidates))))
+         (group (or elfeed-calm--feed (elfeed-calm--line-group)))
+         (matches (cl-loop for entry in (elfeed-feed-entries feed-id)
+                           for match = (elfeed-calm--exclusion entry (list rule))
+                           when match collect (cons entry match)))
+         (preview (get-buffer-create "*elfeed-calm-preview*")))
+    (when (unwind-protect
+              (progn
+                (with-current-buffer preview
+                  (setq elfeed-calm--filtered matches
+                        elfeed-calm--unfolded t)
+                  (insert (propertize (elfeed-calm-group-title group)
+                                      'face 'elfeed-calm-title)
+                          "\nRule: " (prin1-to-string rule) "\n\n")
+                  (elfeed-calm--insert-filtered)
+                  (goto-char (point-min)))
+                (save-window-excursion
+                  (display-buffer preview '(nil (inhibit-same-window . t)))
+                  (y-or-n-p "Add this rule? ")))
+            (kill-buffer preview))
+      (let ((value (copy-alist elfeed-calm-rules)))
+        (cl-callf append (alist-get feed-id value nil nil #'equal) (list rule))
+        (customize-save-variable 'elfeed-calm-rules value))
+      (elfeed-calm--redraw))))
 
 ;; The directory
 

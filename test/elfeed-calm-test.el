@@ -97,15 +97,26 @@ every feed Elfeed fetches waits for `elfeed-calm-test--answer', and a
 Reading Room waiting for a fetch looks whether it is done only at
 `elfeed-calm-test--look'.  Elfeed's database, new-entry, tag and
 update hooks start empty, and what BODY adds to them is gone
-afterwards.  BODY's window configuration is undone, its Reading Rooms
-stop waiting for a fetch and its Elfeed buffers are killed before the
-database directory is deleted."
+afterwards.  `elfeed-calm-rules' starts empty.  Options are saved to
+the file `custom-file' in the database directory, which is also
+`user-init-file', and the properties Customize keeps on
+`elfeed-calm-rules' are restored afterwards.  BODY's window
+configuration is undone, its Reading Rooms stop waiting for a fetch
+and its Elfeed buffers are killed before the database directory is
+deleted."
   (declare (indent 0) (debug t))
   `(let* ((elfeed-db nil)
           (elfeed-db-feeds nil)
           (elfeed-db-entries nil)
           (elfeed-db-index nil)
           (elfeed-db-directory (make-temp-file "elfeed-calm-test-" t))
+          (custom-file (expand-file-name "custom.el" elfeed-db-directory))
+          (user-init-file custom-file)
+          (elfeed-calm-rules nil)
+          (elfeed-calm-test--properties
+           (mapcar (lambda (property)
+                     (cons property (get 'elfeed-calm-rules property)))
+                   '(saved-value customized-value theme-value)))
           (elfeed-db-save-idle nil)
           ;; Redefining `float-time' must not write a native trampoline
           ;; to the user's eln-cache.
@@ -170,9 +181,11 @@ database directory is deleted."
                      . "https://beta.example/feed/post-2")))
                  nil)
            (save-window-excursion ,@body))
+       (pcase-dolist (`(,property . ,value) elfeed-calm-test--properties)
+         (put 'elfeed-calm-rules property value))
        (cancel-function-timers #'elfeed-calm--await-fetch)
        (dolist (name '("*elfeed-calm*" "*elfeed-calm-archive*"
-                       "*elfeed-calm-directory*"
+                       "*elfeed-calm-directory*" "*elfeed-calm-preview*"
                        "*elfeed-search*" "*elfeed-entry*" "*elfeed-log*"))
          (when (get-buffer name)
            (kill-buffer name)))
@@ -2918,58 +2931,65 @@ Filter: #3
   Dormant Diary post 3 — link matches \"dormant\"
 ")))))
 
+(defun elfeed-calm-test--saved-rules ()
+  "Return `elfeed-calm-rules' as the next Emacs session starts with it.
+That session loads `custom-file', as an init file would, then this
+package."
+  (with-temp-buffer
+    (call-process (expand-file-name invocation-name invocation-directory)
+                  nil '(t nil) nil "-Q" "--batch" "-l" custom-file
+                  "--eval" (format "(setq load-path '%S)" load-path)
+                  "-l" "elfeed-calm" "--eval" "(prin1 elfeed-calm-rules)")
+    (car (read-from-string (buffer-string)))))
+
 (ert-deftest elfeed-calm-test-archive-edit-rule ()
   "e on an excluded article edits or removes the rule that excludes it.
-It reads the rule as Lisp from the rule as it is, and sets
-`elfeed-calm-rules' for this session only with the new rule in the old
-one's place, or without it on empty input, along with a feed left
-without rules.  The archive is redrawn with point on the article, the
-Reading Room only at its g.  A value the option does not accept is
-refused, the rules unchanged."
+It reads the rule as Lisp from the rule as it is, and sets and saves
+`elfeed-calm-rules' with the new rule in the old one's place, or
+without it on empty input, along with a feed left without rules.  The
+archive is redrawn with point on the article, the Reading Room only at
+its g.  A value the option does not accept is refused, the rules
+unchanged."
   (elfeed-calm-test-with-fixture
-    (let ((elfeed-calm-rules (elfeed-calm-test--filter-prolific))
-          (prolific "https://prolific.example/feed"))
-      (unwind-protect
-          (let ((room (progn (call-interactively #'elfeed-calm)
-                             (elfeed-calm-test--view))))
-            (elfeed-calm-test--goto "▾ Prolific Daily  1d")
-            (execute-kbd-macro (kbd "RET TAB"))
-            (elfeed-calm-test--goto "  Prolific Daily post 2 — tagged podcast")
-            (execute-kbd-macro (kbd "e C-e C-b M-DEL video RET"))
-            (should (equal elfeed-calm-rules
-                           `((,prolific (title . "post 1$") (tag . video)
-                                        (author . "^guest") (url . "/POST-4$")
-                                        (shorter-than . 3) (longer-than . 5))
-                             ("https://dormant.example/feed" (url . "dormant")))))
-            (should (get 'elfeed-calm-rules 'customized-value))
-            (should-not (get 'elfeed-calm-rules 'saved-value))
-            (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
-            (let ((rules elfeed-calm-rules))
-              (elfeed-calm-test--goto
-               "  Prolific Daily post 1 — title matches \"post 1$\"")
-              (dolist (input '("(title SPC . SPC \"[\")" "(title"))
-                (should (equal (should-error
-                                (execute-kbd-macro
-                                 (kbd (concat "e C-a C-k " input " RET"))))
-                               `(user-error
-                                 ,(format "Not a rule: %s"
-                                          (string-replace " SPC " " " input))))))
-              (should (eq elfeed-calm-rules rules)))
-            (execute-kbd-macro (kbd "e C-a C-k RET"))
-            (should (equal (car elfeed-calm-rules)
-                           `(,prolific (tag . video) (author . "^guest")
-                                       (url . "/POST-4$") (shorter-than . 3)
-                                       (longer-than . 5))))
-            (execute-kbd-macro (kbd "q"))
-            (elfeed-calm-test--goto "  Dormant Diary")
-            (execute-kbd-macro (kbd "RET TAB n e C-a C-k RET"))
-            (should (equal (mapcar #'car elfeed-calm-rules) (list prolific)))
-            (execute-kbd-macro (kbd "q"))
-            (should (equal (elfeed-calm-test--view) room))
-            (execute-kbd-macro (kbd "g"))
-            (elfeed-calm-test--goto "▾ Dormant Diary  1y"))
-        (put 'elfeed-calm-rules 'customized-value nil)
-        (put 'elfeed-calm-rules 'theme-value nil)))))
+    (setq elfeed-calm-rules (elfeed-calm-test--filter-prolific))
+    (let ((prolific "https://prolific.example/feed")
+          (room (progn (call-interactively #'elfeed-calm)
+                       (elfeed-calm-test--view))))
+      (elfeed-calm-test--goto "▾ Prolific Daily  1d")
+      (execute-kbd-macro (kbd "RET TAB"))
+      (elfeed-calm-test--goto "  Prolific Daily post 2 — tagged podcast")
+      (execute-kbd-macro (kbd "e C-e C-b M-DEL video RET"))
+      (should (equal elfeed-calm-rules
+                     `((,prolific (title . "post 1$") (tag . video)
+                                  (author . "^guest") (url . "/POST-4$")
+                                  (shorter-than . 3) (longer-than . 5))
+                       ("https://dormant.example/feed" (url . "dormant")))))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
+      (let ((rules elfeed-calm-rules))
+        (elfeed-calm-test--goto
+         "  Prolific Daily post 1 — title matches \"post 1$\"")
+        (dolist (input '("(title SPC . SPC \"[\")" "(title"))
+          (should (equal (should-error
+                          (execute-kbd-macro
+                           (kbd (concat "e C-a C-k " input " RET"))))
+                         `(user-error
+                           ,(format "Not a rule: %s"
+                                    (string-replace " SPC " " " input))))))
+        (should (eq elfeed-calm-rules rules)))
+      (execute-kbd-macro (kbd "e C-a C-k RET"))
+      (should (equal (car elfeed-calm-rules)
+                     `(,prolific (tag . video) (author . "^guest")
+                                 (url . "/POST-4$") (shorter-than . 3)
+                                 (longer-than . 5))))
+      (execute-kbd-macro (kbd "q"))
+      (elfeed-calm-test--goto "  Dormant Diary")
+      (execute-kbd-macro (kbd "RET TAB n e C-a C-k RET"))
+      (should (equal (mapcar #'car elfeed-calm-rules) (list prolific)))
+      (execute-kbd-macro (kbd "q"))
+      (should (equal (elfeed-calm-test--view) room))
+      (execute-kbd-macro (kbd "g"))
+      (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+      (should (equal (elfeed-calm-test--saved-rules) elfeed-calm-rules)))))
 
 (ert-deftest elfeed-calm-test-rules-apply-at-redraw ()
   "A rule set, or a tag a rule matches, shows at the next g.
@@ -2996,6 +3016,186 @@ the article falls back to its feed's heading."
 
 ▾ Served Journal  1d
 " (elfeed-calm-test--view))))))
+
+;;; Excluding an article
+
+(defun elfeed-calm-test--exclude (keys)
+  "Press x and type KEYS at its prompts.
+Return an element per prompt shown, in order: (PROMPT INPUT SHOWN),
+where INPUT is the input the prompt started from and SHOWN the
+completions it offered, or else the text of *elfeed-calm-preview*,
+with its properties, from its window's point on if another window
+than the one x was pressed in shows it."
+  (let* ((shown nil)
+         (minibuffer-setup-hook
+          (cons (lambda ()
+                  (push (list (minibuffer-prompt) (minibuffer-contents)
+                              (if minibuffer-completion-table
+                                  (all-completions "" minibuffer-completion-table)
+                                (when-let* ((window (get-buffer-window
+                                                     "*elfeed-calm-preview*")))
+                                  (unless (eq window (minibuffer-selected-window))
+                                    (with-current-buffer (window-buffer window)
+                                      (buffer-substring (window-point window)
+                                                        (point-max)))))))
+                        shown))
+                minibuffer-setup-hook)))
+    (execute-kbd-macro (kbd (concat "x " keys)))
+    (nreverse shown)))
+
+(defun elfeed-calm-test--tags ()
+  "Return the tags of every stored entry, newest first."
+  (let (tags)
+    (elfeed-db-visit (entry)
+      (push (elfeed-entry-tags entry) tags))
+    (nreverse tags)))
+
+(ert-deftest elfeed-calm-test-exclude-article ()
+  "x adds a rule excluding the article on this line to its feed's rules.
+The rules offered match the article's title, each of its tags but
+unread, each of its authors and its link, whole, and its length one
+word either side, but none for a missing title or fewer than no
+words; the title's is the default.  The rule chosen is edited as
+Lisp, then the feed's stored articles it matches show, newest first,
+from the feed's title in another window until y adds it after the feed's
+rules and saves `elfeed-calm-rules' for the next session.  The
+Reading Room is redrawn, point on the feed's heading once the article
+goes.  No entry is deleted or tagged."
+  (elfeed-calm-test-with-fixture
+    (let* ((prolific "https://prolific.example/feed")
+           (dormant '("https://dormant.example/feed" (tag . nothing)))
+           (post-2 (elfeed-calm-test--entry prolific 2)))
+      (elfeed-tag (elfeed-calm-test--entry prolific 1) 'podcast)
+      (elfeed-tag post-2 'podcast)
+      (setf (elfeed-meta post-2 :authors) '((:name "Ann Lee"))
+            (elfeed-entry-content post-2) (elfeed-ref "<p>Two <em>words</em></p>"))
+      (setq elfeed-calm-rules `((,prolific (title . "post 9$")) ,dormant))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Prolific Daily post 2")
+      (let ((tags (elfeed-calm-test--tags))
+            shown)
+        (should (equal (setq shown (elfeed-calm-test--exclude "(ta TAB RET RET y"))
+                       `(("Rule to add (default (title . \"^Prolific Daily post 2$\")): "
+                          ""
+                          ("(title . \"^Prolific Daily post 2$\")"
+                           "(tag . podcast)"
+                           "(author . \"^Ann Lee$\")"
+                           "(url . \"^https://prolific\\\\.example/feed/post-2$\")"
+                           "(shorter-than . 3)"
+                           "(longer-than . 1)"))
+                         ("Rule: " "(tag . podcast)" nil)
+                         ("Add this rule? (y or n) " "" "Prolific Daily
+Rule: (tag . podcast)
+
+▾ Filtered (2)
+  Prolific Daily post 1 — tagged podcast
+  Prolific Daily post 2 — tagged podcast
+"))))
+        (should (eq (get-text-property 0 'face (nth 2 (nth 2 shown)))
+                    'elfeed-calm-title))
+        (should (equal elfeed-calm-rules
+                       `((,prolific (title . "post 9$") (tag . podcast)) ,dormant)))
+        (should (equal (elfeed-calm-test--line) "▾ Prolific Daily  15h"))
+        (should (string-prefix-p "Reading Room
+
+▾ Prolific Daily  15h
+  Prolific Daily post 3
+  Prolific Daily post 4
+  Prolific Daily post 5
+
+▾ Served Journal  1d
+" (elfeed-calm-test--view)))
+        (elfeed-calm-test--goto "  Prolific Daily post 3")
+        (elfeed-calm-test--exclude "RET C-a C-k (shorter-than SPC . SPC 10) RET y")
+        (should (equal (car elfeed-calm-rules)
+                       `(,prolific (title . "post 9$") (tag . podcast)
+                                   (shorter-than . 10))))
+        (should (equal (elfeed-calm-test--saved-rules) elfeed-calm-rules))
+        (should (equal (elfeed-calm-test--line) "  Prolific Daily"))
+        (should (equal (elfeed-calm-test--tags) tags))
+        (elfeed-calm-test--goto "  https://beta.example/feed/post-2")
+        (should (equal (car (elfeed-calm-test--exclude "C-g"))
+                       '("Rule to add (default (url . \"^https://beta\\\\.example/feed/post-2$\")): "
+                         ""
+                         ("(url . \"^https://beta\\\\.example/feed/post-2$\")"
+                          "(shorter-than . 1)"))))))))
+
+(ert-deftest elfeed-calm-test-exclude-declined ()
+  "Declining, cancelling or refusing x changes nothing.
+After n at the preview, C-g at any of x's prompts, or empty input for
+the rule, which is not a removal here, the rules are as they were and
+unsaved, the Reading Room is as drawn, point and the windows as they
+were, and the preview is gone.  x works on articles only."
+  (elfeed-calm-test-with-fixture
+    (setq elfeed-calm-rules '(("https://prolific.example/feed" (title . "post 9$"))))
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Prolific Daily post 2")
+    (let ((rules elfeed-calm-rules)
+          (view (elfeed-calm-test--view))
+          (pos (point))
+          (window (selected-window)))
+      (should (nth 2 (nth 2 (elfeed-calm-test--exclude "RET RET n"))))
+      (dolist (keys '("C-g" "RET C-g" "RET RET C-g"))
+        (elfeed-calm-test--exclude keys))
+      (should (equal (should-error (elfeed-calm-test--exclude "RET C-a C-k RET"))
+                     '(user-error "Not a rule: ")))
+      (should (eq elfeed-calm-rules rules))
+      (should-not (file-exists-p custom-file))
+      (should (equal (elfeed-calm-test--view) view))
+      (should (= (point) pos))
+      (should (one-window-p))
+      (should (eq (selected-window) window))
+      (should-not (get-buffer "*elfeed-calm-preview*"))
+      (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+      (should (equal (should-error (execute-kbd-macro (kbd "x")))
+                     '(user-error "No article on this line"))))))
+
+(ert-deftest elfeed-calm-test-exclude-in-archive ()
+  "x in an archive redraws the archive alone.
+The article goes to the Filtered section, point to its month's
+heading when the section is folded and staying on the article when it
+is not.  The Reading Room is left as drawn."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-archive-page-size 3)
+          (room (progn (call-interactively #'elfeed-calm)
+                       (elfeed-calm-test--view))))
+      (elfeed-calm-test--goto "▾ Prolific Daily  3h")
+      (execute-kbd-macro (kbd "RET"))
+      (elfeed-calm-test--goto "  Prolific Daily post 2")
+      (elfeed-calm-test--exclude "RET RET y")
+      (should (equal (elfeed-calm-test--view) "Prolific Daily
+
+▸ Filtered (1)
+
+March 2026
+  Prolific Daily post 1
+  Prolific Daily post 3
+  Prolific Daily post 4
+  … 56 older articles
+"))
+      (should (equal (elfeed-calm-test--line) "March 2026"))
+      (execute-kbd-macro (kbd "TAB"))
+      (elfeed-calm-test--goto "  Prolific Daily post 3")
+      (elfeed-calm-test--exclude "(u TAB RET RET y")
+      (should (equal (elfeed-calm-test--line)
+                     "  Prolific Daily post 3 — link matches \"^https://prolific\\\\.example/feed/post-3$\""))
+      (should (equal (with-current-buffer "*elfeed-calm*" (elfeed-calm-test--view))
+                     room)))))
+
+(ert-deftest elfeed-calm-test-exclude-evil-normal-state ()
+  "With `evil-mode', x adds a rule in normal state too."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (progn
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (should (eq evil-state 'normal))
+          (elfeed-calm-test--goto "  Prolific Daily post 2")
+          (elfeed-calm-test--exclude "RET RET y")
+          (should (equal elfeed-calm-rules
+                         '(("https://prolific.example/feed"
+                            (title . "^Prolific Daily post 2$"))))))
+      (evil-mode -1))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here
