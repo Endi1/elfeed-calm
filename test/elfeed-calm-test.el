@@ -1315,9 +1315,10 @@ the feed's title, then the articles newest first under a heading per
 month of local time.  It shows more than the Reading Room's articles per
 feed, ignores the search buffer's filter and leaves it unchanged.
 Articles of the same date come in the order Elfeed keeps them.  A
-folded heading opens the archive too.  The folding and feed jumping
-keys do nothing in an archive.  An archive always opens at its top,
-wherever the archive last shown had point and window start."
+folded heading opens the archive too.  Without filtered articles TAB
+says so, and the other folding and feed jumping keys do nothing in an
+archive.  An archive always opens at its top, wherever the archive
+last shown had point and window start."
   (elfeed-calm-test-with-fixture
     (let ((elfeed-search-filter "@1-day-ago +unread #1")
           (elfeed-calm-articles-per-feed 2))
@@ -1338,7 +1339,9 @@ wherever the archive last shown had point and window start."
                          ("Prolific Daily post 1" . elfeed-calm-read-article)
                          ("February 2026" . elfeed-calm-feed-heading))))
         (elfeed-calm-test--goto "  Prolific Daily post 2")
-        (dolist (key '("TAB" "<backtab>" "j"))
+        (should (equal (should-error (execute-kbd-macro (kbd "TAB")))
+                       '(user-error "No filtered articles")))
+        (dolist (key '("<backtab>" "j"))
           (execute-kbd-macro (kbd key))
           (should (equal (elfeed-calm-test--view)
                          (elfeed-calm-test--prolific-archive 60)))
@@ -1682,7 +1685,8 @@ Reading Room is gone, q just quits the archive."
 RET opens the archive from a heading and an article from it, g j and
 g k move by article, across pages, ] ] and [ [ by month, g O previews,
 g o and g x browse, u toggles unread and g r refreshes.  s searches,
-leaving / to evil's search.  TAB and J do nothing, and q, Z Z and Z Q
+leaving / to evil's search.  J does nothing, TAB says there are no
+filtered articles to fold and e no rule to edit, and q, Z Z and Z Q
 return to the Reading Room."
   (elfeed-calm-test-with-fixture
     (unwind-protect
@@ -1703,9 +1707,13 @@ return to the Reading Room."
           (should (equal (elfeed-calm-test--line) "February 2026"))
           (execute-kbd-macro (kbd "[ ["))
           (should (equal (elfeed-calm-test--line) "March 2026"))
-          (dolist (key '("TAB" "J"))
-            (execute-kbd-macro (kbd key))
-            (should (equal (elfeed-calm-test--line) "March 2026")))
+          (execute-kbd-macro (kbd "J"))
+          (should (equal (elfeed-calm-test--line) "March 2026"))
+          (should (equal (should-error (execute-kbd-macro (kbd "TAB")))
+                         '(user-error "No filtered articles")))
+          (execute-kbd-macro (kbd "g j"))
+          (should (equal (should-error (execute-kbd-macro (kbd "e")))
+                         '(user-error "No rule excludes this article")))
           (elfeed-calm-test--goto "  Prolific Daily post 25")
           (execute-kbd-macro (kbd "g j"))
           (should (equal (elfeed-calm-test--line) "  Prolific Daily post 26"))
@@ -2641,8 +2649,9 @@ article not excluded, in the Reading Room and the directory.  A feed
 whose every article is excluded is listed without articles or age,
 after those with articles, and RET still opens its archive.  Rules
 leave other feeds alone, of the same title too, and a feed of an
-elfeed-protocol account has rules of its own.  The archive and Elfeed
-search still list the excluded articles, whose tags stay as they were.
+elfeed-protocol account has rules of its own.  The archive, in its
+Filtered section, and Elfeed search still list the excluded articles,
+whose tags stay as they were.
 n and p, and next in an opened article, pass over excluded articles."
   (elfeed-calm-test-with-fixture
     ;; Prolific Daily's post 2 gets the podcast tag, post 3 a guest among
@@ -2732,14 +2741,7 @@ Casual
       (execute-kbd-macro (kbd "RET"))
       (should (equal (elfeed-calm-test--view) "Dormant Diary
 
-January 2025
-  Dormant Diary post 1
-
-December 2024
-  Dormant Diary post 2
-
-November 2024
-  Dormant Diary post 3
+▸ Filtered (3)
 "))
       (execute-kbd-macro (kbd "q"))
       (let ((elfeed-search-filter "=Prolific\\|Dormant"))
@@ -2756,6 +2758,218 @@ November 2024
       (should (equal (elfeed-calm-test--line) "  Prolific Daily post 8"))
       (execute-kbd-macro (kbd "p RET n"))
       (should (string-prefix-p "Title: Prolific Daily post 8\n" (buffer-string))))))
+
+;;; The Filtered section
+
+(defun elfeed-calm-test--filter-prolific ()
+  "Return rules excluding Prolific Daily's posts 1 to 5 and 7.
+Post 1 gets the podcast tag too, post 2 the podcast tag alone and post 3
+a guest among its authors.  Every post has content of 4 words but post
+5, of 1, and post 7, of 6 once its markup is gone."
+  (let ((prolific "https://prolific.example/feed"))
+    (elfeed-tag (elfeed-calm-test--entry prolific 1) 'podcast)
+    (elfeed-tag (elfeed-calm-test--entry prolific 2) 'podcast)
+    (setf (elfeed-meta (elfeed-calm-test--entry prolific 3) :authors)
+          '((:name "Staff") (:name "Guest Writer")))
+    (dotimes (n 60)
+      (setf (elfeed-entry-content (elfeed-calm-test--entry prolific (1+ n)))
+            (elfeed-ref (pcase (1+ n)
+                          (5 "<p>Word</p>")
+                          (7 "<p>one <em>two</em> three four five six</p>")
+                          (_ "Four words of content")))))
+    `((,prolific (title . "post 1$") (tag . podcast) (author . "^guest")
+                 (url . "/POST-4$") (shorter-than . 3) (longer-than . 5))
+      ("https://dormant.example/feed" (url . "dormant")))))
+
+(ert-deftest elfeed-calm-test-archive-filtered-section ()
+  "An archive lists the articles its feed's rules exclude under Filtered.
+The section precedes the months, folded, with the count of its
+articles, and N stops at its heading.  TAB anywhere unfolds it, newest
+first, each article explained by the first rule that excludes it, the
+explanation keeping its face as read state changes, and folds it
+again, point inside it going to its heading and elsewhere staying on
+its line.  TAB does not refresh: an entry stored meanwhile shows at g.
+Months, pages and the count of older articles are of the other
+articles.  The fold survives g and /, which filters both sections, a
+result limit counting both, and the section is folded when an archive
+opens.  A feed whose every article is excluded has an archive of the
+section alone, from the directory too."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-rules (elfeed-calm-test--filter-prolific))
+          (elfeed-calm-archive-page-size 5)
+          (folded "Prolific Daily
+
+▸ Filtered (6)
+
+March 2026
+  Prolific Daily post 6
+  Prolific Daily post 8
+  Prolific Daily post 9
+  Prolific Daily post 10
+  Prolific Daily post 11
+  … 49 older articles
+"))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "▾ Prolific Daily  1d")
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (elfeed-calm-test--view) folded))
+      (execute-kbd-macro (kbd "N"))
+      (should (equal (elfeed-calm-test--line) "▸ Filtered (6)"))
+      (execute-kbd-macro (kbd "n"))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 6"))
+      (elfeed-calm-test--add-feed "https://prolific.example/feed"
+                                  "Prolific Daily" '(0) 99)
+      (elfeed-tag (elfeed-calm-test--entry "https://prolific.example/feed" 99)
+                  'podcast)
+      (execute-kbd-macro (kbd "TAB"))
+      (should (equal (elfeed-calm-test--view)
+                     (string-replace "▸ Filtered (6)\n" "▾ Filtered (6)
+  Prolific Daily post 1 — title matches \"post 1$\"
+  Prolific Daily post 2 — tagged podcast
+  Prolific Daily post 3 — author Guest Writer matches \"^guest\"
+  Prolific Daily post 4 — link matches \"/POST-4$\"
+  Prolific Daily post 5 — 1 word, shorter than 3
+  Prolific Daily post 7 — 6 words, longer than 5
+" folded)))
+      (should (equal (elfeed-calm-test--line) "  Prolific Daily post 6"))
+      (should (equal (seq-take (elfeed-calm-test--runs 'face) 4)
+                     '(("Prolific Daily" . elfeed-calm-title)
+                       ("Filtered (6)" . elfeed-calm-feed-heading)
+                       ("Prolific Daily post 1" . elfeed-calm-read-article)
+                       (" — title matches \"post 1$\"" . elfeed-calm-explanation))))
+      (execute-kbd-macro (kbd "p"))
+      (should (equal (elfeed-calm-test--line)
+                     "  Prolific Daily post 7 — 6 words, longer than 5"))
+      (elfeed-calm-test--goto "  Prolific Daily post 1 — title matches \"post 1$\"")
+      (execute-kbd-macro (kbd "u"))
+      (should (equal (seq-take (elfeed-calm-test--runs 'face) 3)
+                     '(("Prolific Daily" . elfeed-calm-title)
+                       ("Filtered (6)" . elfeed-calm-feed-heading)
+                       (" — title matches \"post 1$\"" . elfeed-calm-explanation))))
+      (elfeed-calm-test--goto "March 2026")
+      (forward-line -1)
+      (execute-kbd-macro (kbd "TAB"))
+      (should (equal (buffer-substring-no-properties (pos-bol 0) (pos-eol 2))
+                     "▸ Filtered (6)\n\nMarch 2026"))
+      (set-window-start nil (point-min))
+      (execute-kbd-macro (kbd "TAB"))
+      (should (equal (buffer-substring-no-properties (window-start) (point))
+                     "  Prolific Daily post 4 — link matches \"/POST-4$\"
+  Prolific Daily post 5 — 1 word, shorter than 3
+  Prolific Daily post 7 — 6 words, longer than 5
+"))
+      (elfeed-calm-test--goto "  … 49 older articles")
+      (execute-kbd-macro (kbd "RET"))
+      (elfeed-calm-test--goto
+       "  Prolific Daily post 3 — author Guest Writer matches \"^guest\"")
+      (execute-kbd-macro (kbd "g"))
+      (should (equal (elfeed-calm-test--line)
+                     "  Prolific Daily post 3 — author Guest Writer matches \"^guest\""))
+      (should (string-prefix-p "Prolific Daily
+
+▾ Filtered (7)
+  Prolific Daily post 99 — tagged podcast
+  Prolific Daily post 1 — title matches \"post 1$\"
+" (elfeed-calm-test--view)))
+      (should (string-suffix-p "  Prolific Daily post 16\n  … 44 older articles\n"
+                               (elfeed-calm-test--view)))
+      (execute-kbd-macro (kbd "TAB"))
+      (should (equal (elfeed-calm-test--line) "▸ Filtered (7)"))
+      (execute-kbd-macro (kbd "TAB / post.[2-6]$ RET"))
+      (should (equal (elfeed-calm-test--view) "Prolific Daily
+Filter: post.[2-6]$
+
+▾ Filtered (4)
+  Prolific Daily post 2 — tagged podcast
+  Prolific Daily post 3 — author Guest Writer matches \"^guest\"
+  Prolific Daily post 4 — link matches \"/POST-4$\"
+  Prolific Daily post 5 — 1 word, shorter than 3
+
+March 2026
+  Prolific Daily post 6
+"))
+      (execute-kbd-macro (kbd "/ C-a C-k post.6$ RET"))
+      (should (equal (elfeed-calm-test--view) "Prolific Daily
+Filter: post.6$
+
+March 2026
+  Prolific Daily post 6
+"))
+      (execute-kbd-macro (kbd "/ C-a C-k #3 RET"))
+      (should (equal (elfeed-calm-test--view) "Prolific Daily
+Filter: #3
+
+▾ Filtered (3)
+  Prolific Daily post 99 — tagged podcast
+  Prolific Daily post 1 — title matches \"post 1$\"
+  Prolific Daily post 2 — tagged podcast
+"))
+      (execute-kbd-macro (kbd "q RET"))
+      (should (equal (elfeed-calm-test--view)
+                     (string-replace "(6)" "(7)" folded)))
+      (execute-kbd-macro (kbd "q d"))
+      (elfeed-calm-test--goto "  Dormant Diary")
+      (execute-kbd-macro (kbd "RET TAB"))
+      (should (equal (elfeed-calm-test--view) "Dormant Diary
+
+▾ Filtered (3)
+  Dormant Diary post 1 — link matches \"dormant\"
+  Dormant Diary post 2 — link matches \"dormant\"
+  Dormant Diary post 3 — link matches \"dormant\"
+")))))
+
+(ert-deftest elfeed-calm-test-archive-edit-rule ()
+  "e on an excluded article edits or removes the rule that excludes it.
+It reads the rule as Lisp from the rule as it is, and sets
+`elfeed-calm-rules' for this session only with the new rule in the old
+one's place, or without it on empty input, along with a feed left
+without rules.  The archive is redrawn with point on the article, the
+Reading Room only at its g.  A value the option does not accept is
+refused, the rules unchanged."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-rules (elfeed-calm-test--filter-prolific))
+          (prolific "https://prolific.example/feed"))
+      (unwind-protect
+          (let ((room (progn (call-interactively #'elfeed-calm)
+                             (elfeed-calm-test--view))))
+            (elfeed-calm-test--goto "▾ Prolific Daily  1d")
+            (execute-kbd-macro (kbd "RET TAB"))
+            (elfeed-calm-test--goto "  Prolific Daily post 2 — tagged podcast")
+            (execute-kbd-macro (kbd "e C-e C-b M-DEL video RET"))
+            (should (equal elfeed-calm-rules
+                           `((,prolific (title . "post 1$") (tag . video)
+                                        (author . "^guest") (url . "/POST-4$")
+                                        (shorter-than . 3) (longer-than . 5))
+                             ("https://dormant.example/feed" (url . "dormant")))))
+            (should (get 'elfeed-calm-rules 'customized-value))
+            (should-not (get 'elfeed-calm-rules 'saved-value))
+            (should (equal (elfeed-calm-test--line) "  Prolific Daily post 2"))
+            (let ((rules elfeed-calm-rules))
+              (elfeed-calm-test--goto
+               "  Prolific Daily post 1 — title matches \"post 1$\"")
+              (dolist (input '("(title SPC . SPC \"[\")" "(title"))
+                (should (equal (should-error
+                                (execute-kbd-macro
+                                 (kbd (concat "e C-a C-k " input " RET"))))
+                               `(user-error
+                                 ,(format "Not a rule: %s"
+                                          (string-replace " SPC " " " input))))))
+              (should (eq elfeed-calm-rules rules)))
+            (execute-kbd-macro (kbd "e C-a C-k RET"))
+            (should (equal (car elfeed-calm-rules)
+                           `(,prolific (tag . video) (author . "^guest")
+                                       (url . "/POST-4$") (shorter-than . 3)
+                                       (longer-than . 5))))
+            (execute-kbd-macro (kbd "q"))
+            (elfeed-calm-test--goto "  Dormant Diary")
+            (execute-kbd-macro (kbd "RET TAB n e C-a C-k RET"))
+            (should (equal (mapcar #'car elfeed-calm-rules) (list prolific)))
+            (execute-kbd-macro (kbd "q"))
+            (should (equal (elfeed-calm-test--view) room))
+            (execute-kbd-macro (kbd "g"))
+            (elfeed-calm-test--goto "▾ Dormant Diary  1y"))
+        (put 'elfeed-calm-rules 'customized-value nil)
+        (put 'elfeed-calm-rules 'theme-value nil)))))
 
 (ert-deftest elfeed-calm-test-rules-apply-at-redraw ()
   "A rule set, or a tag a rule matches, shows at the next g.

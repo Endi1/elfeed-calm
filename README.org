@@ -239,12 +239,14 @@ its filter, and quitting returns to the archive.
 | =n= / =p= | =g j= / =g k=         | Next / previous article, across months and pages     |
 | =N= / =P= | =] ]= / =[ [=         | Next / previous month heading                        |
 | =/=       | =s=                   | Filter the archive with an Elfeed search filter      |
+| =TAB=     | =TAB=                 | Fold or unfold the Filtered section                  |
+| =e=       | =e=                   | Edit or remove the rule excluding the article        |
 | =g=       |                       | Redraw from the database, keeping your place         |
 | =G=       | =g r=                 | Fetch every feed, then redraw when the fetch is done |
 | =d=       | =d=                   | Open the directory of every subscription             |
 | =q=       | =q=, =Z Z=, =Z Q=     | Return to the Reading Room or directory              |
 
-Folding and =j= do nothing in the archive, and the tier keys say that
+=S-TAB= and =j= do nothing in the archive, and the tier keys say that
 tiers are not set there.  =g= re-reads the feed with the current
 filter and keeps point on its article, month heading or line of older
 articles, on the same row, showing at least a page and,
@@ -410,10 +412,53 @@ rule, or a tag added to an article that a rule now matches, shows at
 the next =g=, =G= or =M-x elfeed-calm=, which keep your place as
 usual: point on an article now excluded goes to its feed's heading.
 
-Exclusion only hides.  The feed's archive still lists every article,
-excluded ones included, and so does Elfeed's search.  Nothing is
-deleted, tagged or marked read, and nothing is stored in Elfeed's
-database.
+Exclusion only hides.  Elfeed's search still lists every article, and
+so does the feed's archive, which puts the excluded ones in a section
+of their own.  Nothing is deleted, tagged or marked read, and nothing
+is stored in Elfeed's database.
+
+*** The Filtered section
+
+In a feed's archive the articles its rules exclude are under a
+=Filtered (N)= heading of their own, before the months, rather than
+under their months.  The section opens folded, as =▸ Filtered (6)=;
+=TAB= anywhere in the archive unfolds it, listing its articles newest
+first, and folds it again, moving point to its heading if it was on one
+of them; point otherwise stays where it is.  =TAB= is not a refresh:
+the section lists what the archive read when it was last drawn, and
+the rest of the archive does not change.  Each article's line says,
+dimmed after its title, which rule excludes it and with what:
+
+#+begin_example
+▾ Filtered (3)
+  Open Thread 112 — title matches "^Open Thread"
+  Episode 40 — tagged podcast
+  Quick link — 12 words, shorter than 200
+#+end_example
+
+An author rule names the author it matched, and a length rule the
+article's count of words.  An article several rules match is explained
+by the first of them in the feed's list, title, tag, author and link
+rules coming before the length rules, since counting words means
+reading the article's content.
+
+Months, pages, the count of older articles and what =g= keeps shown
+concern only the articles not excluded.  =/= filters both parts, and
+the section is left out when none of its articles matches.  The
+section keeps its fold across =g=, =G= and =/=, and =N= and =P= stop
+at its heading.  Excluded articles open, preview, browse and toggle
+like any other.  A feed whose every article is excluded still has its
+archive, from the Reading Room and the directory, showing only the
+Filtered section.
+
+=e= on an excluded article reads the rule that excludes it as Lisp,
+such as =(tag . podcast)=, and puts what you enter in its place; empty
+input removes it, and the feed's entry once it has no rules left.  A
+value =elfeed-calm-rules= does not accept, such as an invalid regexp,
+is refused.  The change lasts for this session only: save it with
+=M-x customize-option RET elfeed-calm-rules= or in your init file.
+The archive is redrawn with point on the same article; the Reading
+Room and directory follow at their next redraw.
 
 * Tests
 
