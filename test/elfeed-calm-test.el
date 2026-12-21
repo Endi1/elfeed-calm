@@ -299,7 +299,8 @@ of setting colours."
                      ("1y" . elfeed-calm-age)
                      ("https://quiet.example/feed" . elfeed-calm-feed-heading)
                      ("https://silent.example/feed" . elfeed-calm-feed-heading))))
-    (should (equal (elfeed-calm-test--runs 'display)
+    (should (equal (remove '(" " . (space :align-to 2))
+                           (elfeed-calm-test--runs 'display))
                    '((" " . (space :align-to (- right 3)))
                      (" " . (space :align-to (- right 3)))
                      (" " . (space :align-to (- right 3)))
@@ -1698,8 +1699,8 @@ Reading Room is gone, q just quits the archive."
   "With `evil-mode', an archive's normal state has the Reading Room's keys.
 RET opens the archive from a heading and an article from it, g j and
 g k move by article, across pages, ] ] and [ [ by month, g O previews,
-g o and g x browse, u toggles unread and g r refreshes.  s searches,
-leaving / to evil's search.  J does nothing, TAB says there are no
+g o and g x browse, u toggles unread, s saves and g r refreshes.  S
+searches, leaving / to evil's search.  J does nothing, TAB says there are no
 filtered articles to fold and e no rule to edit, and q, Z Z and Z Q
 return to the Reading Room."
   (elfeed-calm-test-with-fixture
@@ -1750,7 +1751,9 @@ return to the Reading Room."
                          (elfeed-calm-test--prolific-archive 50)))
           (execute-kbd-macro (kbd "/ post SPC 4 2 RET"))
           (should (equal (elfeed-calm-test--line) "  Prolific Daily post 42"))
-          (execute-kbd-macro (kbd "s post-5 RET"))
+          (execute-kbd-macro (kbd "s"))
+          (should (equal (elfeed-calm-test--line) "★ Prolific Daily post 42"))
+          (execute-kbd-macro (kbd "S post-5 RET"))
           (should (equal (elfeed-calm-test--line) "Prolific Daily"))
           (should (equal (buffer-substring-no-properties (pos-bol 2) (pos-eol 2))
                          "Filter: post-5"))
@@ -3347,14 +3350,15 @@ An article tagged saved with Elfeed's + is listed, and so are saved
 articles beyond a feed's latest, of a Library feed, of a feed no
 longer subscribed, and excluded by rules, whose content is not read.
 Each feed shows all its saved articles, newest first, and feeds come
-in the order of their newest saved article.  Untagging takes an
-article out at the next g."
+in the order of their newest saved article, each line starting with
+★.  Untagging takes the ★ off at once and the article out at the next
+g."
   (elfeed-calm-test-with-fixture
     (call-interactively #'elfeed-calm)
     (execute-kbd-macro (kbd "5"))
     (should (equal (elfeed-calm-test--view) "Saved
 
-No saved articles.  Tag one saved with + in Elfeed's search or article view.
+No saved articles.  Save one with s on its line in any view.
 "))
     (execute-kbd-macro (kbd "3"))
     (goto-char (point-min))
@@ -3372,24 +3376,24 @@ No saved articles.  Tag one saved with + in Elfeed's search or article view.
     (let ((view "Saved
 
 ▾ Former Favourite  1h
-  Former Favourite post 1
+★ Former Favourite post 1
 
 ▾ Prolific Daily  3h
-  Prolific Daily post 1
-  Prolific Daily post 2
-  Prolific Daily post 40
+★ Prolific Daily post 1
+★ Prolific Daily post 2
+★ Prolific Daily post 40
 
 ▾ Served Journal  2d
-  Served Journal post 2
+★ Served Journal post 2
 
 ▾ Dormant Diary  1y
-  Dormant Diary post 3
+★ Dormant Diary post 3
 "))
       (cl-letf (((symbol-function 'elfeed-deref)
                  (lambda (&rest _) (error "Content read"))))
         (execute-kbd-macro (kbd "5")))
       (should (equal (elfeed-calm-test--view) view))
-      (elfeed-calm-test--goto "  Prolific Daily post 40")
+      (elfeed-calm-test--goto "★ Prolific Daily post 40")
       (execute-kbd-macro (kbd "u"))
       (should (equal (elfeed-calm-test--dimmed "*elfeed-calm-saved*")
                      '("Prolific Daily post 1" "Prolific Daily post 40")))
@@ -3401,10 +3405,157 @@ No saved articles.  Tag one saved with + in Elfeed's search or article view.
       (should (equal (elfeed-calm-test--line) "▾ Former Favourite  1h"))
       (elfeed-untag (elfeed-calm-test--entry "https://prolific.example/feed" 2)
                     'saved)
-      (should (equal (elfeed-calm-test--view) view))
+      (should (equal (elfeed-calm-test--view)
+                     (string-replace "★ Prolific Daily post 2\n"
+                                     "  Prolific Daily post 2\n" view)))
       (execute-kbd-macro (kbd "g"))
       (should (equal (elfeed-calm-test--view)
-                     (string-replace "  Prolific Daily post 2\n" "" view))))))
+                     (string-replace "★ Prolific Daily post 2\n" "" view))))))
+
+;;; Saving articles
+
+(ert-deftest elfeed-calm-test-toggle-saved ()
+  "s toggles the saved tag of the article on the line, marking it with ★.
+The ★ takes the line's first space, leaving the title's column and
+face, the article's read state and point alone, and the line works
+with the other article keys.  The space before the title stretches to
+column 2, saved or not, so the title starts there however wide the ★.
+Off an article, s says there is none."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (let ((entry (elfeed-calm-test--goto "  Served Journal post 1"))
+          (stretch '(space :align-to 2)))
+      (should (equal (get-text-property (1+ (pos-bol)) 'display) stretch))
+      (execute-kbd-macro (kbd "s"))
+      (should (equal (elfeed-calm-test--line) "★ Served Journal post 1"))
+      (should (equal (get-text-property (1+ (pos-bol)) 'display) stretch))
+      (execute-kbd-macro (kbd "g"))
+      (should (equal (elfeed-calm-test--line) "★ Served Journal post 1"))
+      (should (equal (get-text-property (1+ (pos-bol)) 'display) stretch))
+      (should (equal (elfeed-calm-test--dimmed) '("Prolific Daily post 1")))
+      (execute-kbd-macro (kbd "p n u"))
+      (should (equal (elfeed-calm-test--dimmed)
+                     '("Prolific Daily post 1" "Served Journal post 1")))
+      (execute-kbd-macro (kbd "p s"))
+      (should-not (elfeed-tagged-p 'saved entry))
+      (should (equal (elfeed-calm-test--view) elfeed-calm-test--fixture-view))
+      (should (equal (elfeed-calm-test--dimmed)
+                     '("Prolific Daily post 1" "Served Journal post 1"))))
+    (elfeed-calm-test--goto "▾ Served Journal  1d")
+    (should (equal (should-error (execute-kbd-macro (kbd "s")))
+                   '(user-error "No article on this line")))))
+
+(ert-deftest elfeed-calm-test-saved-mark-follows-tags ()
+  "An article saved or unsaved anywhere gains or loses its ★ in place.
+With s in an archive, with + and - in Elfeed's search buffer, from Lisp
+along with its unread tag, or by a sync that changes tags without the
+tag hooks and then adds entries, its lines change in every view.
+Neither point, even after the ★, nor the window moves, and g keeps
+the ★."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (set-window-start nil (progn (elfeed-calm-test--goto "▾ Served Journal  1d")
+                                 (point)))
+    (elfeed-calm-test--goto "  Served Journal post 2")
+    (forward-char)
+    (let* ((journal "fever+https://reader@fever.example/api/fever.php::https://journal.example/rss")
+           (room (current-buffer))
+           (pos (point))
+           (start (window-start))
+           (other (split-window))
+           archive)
+      (cl-flet ((lines (buffer)
+                  (with-current-buffer buffer
+                    (save-excursion
+                      (cl-loop for n in '(1 2)
+                               collect (progn (goto-char (point-min))
+                                              (search-forward
+                                               (format "Served Journal post %d" n))
+                                              (elfeed-calm-test--line)))))))
+        (with-selected-window other
+          (elfeed-calm-test--goto "▾ Served Journal  1d")
+          (execute-kbd-macro (kbd "RET"))
+          (setq archive (current-buffer))
+          (elfeed-calm-test--goto "  Served Journal post 2")
+          (execute-kbd-macro (kbd "s")))
+        (dolist (buffer (list room archive))
+          (should (equal (lines buffer) '("  Served Journal post 1"
+                                          "★ Served Journal post 2"))))
+        (with-selected-window other
+          (call-interactively #'elfeed-search)
+          (re-search-forward "Served Journal post 1")
+          (execute-kbd-macro (kbd "+ saved RET"))
+          (goto-char (point-min))
+          (re-search-forward "Served Journal post 2")
+          (execute-kbd-macro (kbd "- saved RET")))
+        (dolist (buffer (list room archive))
+          (should (equal (lines buffer) '("★ Served Journal post 1"
+                                          "  Served Journal post 2"))))
+        (elfeed-untag (elfeed-calm-test--entry journal 1) 'unread 'saved)
+        (should (equal (lines room) '("  Served Journal post 1"
+                                      "  Served Journal post 2")))
+        (should (equal (elfeed-calm-test--dimmed)
+                       '("Prolific Daily post 1" "Served Journal post 1")))
+        (let ((entry (elfeed-calm-test--entry journal 2)))
+          (setf (elfeed-entry-tags entry)
+                (cons 'saved (elfeed-entry-tags entry))))
+        (elfeed-calm-test--add-feed journal "Served Journal" '(0.5) 3)
+        (should (equal (lines room) '("  Served Journal post 1"
+                                      "★ Served Journal post 2")))
+        (should (eq (window-buffer) room))
+        (should (= (point) pos))
+        (should (= (window-start) start))
+        (execute-kbd-macro (kbd "g"))
+        (should (equal (elfeed-calm-test--line) "★ Served Journal post 2"))))))
+
+(ert-deftest elfeed-calm-test-save-in-filtered-section ()
+  "s saves an article of an archive's Filtered section.
+The ★ leaves the title dimmed and the explanation in its face."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-rules (elfeed-calm-test--filter-prolific)))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "▾ Prolific Daily  1d")
+      (execute-kbd-macro (kbd "RET TAB"))
+      (elfeed-calm-test--goto "  Prolific Daily post 1 — title matches \"post 1$\"")
+      (execute-kbd-macro (kbd "s"))
+      (should (equal (elfeed-calm-test--line)
+                     "★ Prolific Daily post 1 — title matches \"post 1$\""))
+      (should (equal (seq-take (elfeed-calm-test--runs 'face) 4)
+                     '(("Prolific Daily" . elfeed-calm-title)
+                       ("Filtered (6)" . elfeed-calm-feed-heading)
+                       ("Prolific Daily post 1" . elfeed-calm-read-article)
+                       (" — title matches \"post 1$\"" . elfeed-calm-explanation)))))))
+
+(ert-deftest elfeed-calm-test-saved-outlives-latest-and-library ()
+  "An article saved with s stays in Saved once out of the Reading Room.
+Pushed out of its feed's latest by newer articles, its feed then moved
+to the Library, it is listed in Saved, marked, and opens from there.
+Unsaved there with s, it keeps its line without the ★, and s saves it
+again."
+  (elfeed-calm-test-with-fixture
+    (call-interactively #'elfeed-calm)
+    (elfeed-calm-test--goto "  Weekly Notes post 3")
+    (execute-kbd-macro (kbd "s"))
+    (elfeed-calm-test--add-feed "https://alpha.example/feed" "Weekly Notes"
+                                '(1 2) 4)
+    (execute-kbd-macro (kbd "g"))
+    (should (equal (elfeed-calm-test--line) "▾ Weekly Notes  1d"))
+    (should-not (string-search "Weekly Notes post 3" (elfeed-calm-test--view)))
+    (execute-kbd-macro (kbd "m"))
+    (should-not (string-search "Weekly Notes post 4" (elfeed-calm-test--view)))
+    (execute-kbd-macro (kbd "5"))
+    (should (equal (elfeed-calm-test--view) "Saved
+
+▾ Weekly Notes  17d
+★ Weekly Notes post 3
+"))
+    (elfeed-calm-test--goto "★ Weekly Notes post 3")
+    (execute-kbd-macro (kbd "s"))
+    (should (equal (elfeed-calm-test--line) "  Weekly Notes post 3"))
+    (execute-kbd-macro (kbd "s"))
+    (should (equal (elfeed-calm-test--line) "★ Weekly Notes post 3"))
+    (execute-kbd-macro (kbd "RET"))
+    (should (string-prefix-p "Title: Weekly Notes post 3\n" (buffer-string)))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here

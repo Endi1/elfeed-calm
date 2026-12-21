@@ -70,6 +70,7 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 | =SPC=     | =g O=                 | Preview the article in another window, leaving it unread   |
 | =b=       | =g o=, =g x=          | Open the article's link with =browse-url= and mark it read |
 | =u=       | =u=                   | Toggle the article's =unread= tag, then go to the next one |
+| =s=       | =s=                   | Toggle the article's =saved= tag, marking its line with ★  |
 | =x=       | =x=                   | Add a rule excluding the article to its feed's rules       |
 | =TAB=     | =TAB=                 | Fold or unfold the current feed                            |
 | =S-TAB=   | =S-TAB=               | Fold all feeds, or unfold all if all are folded            |
@@ -85,10 +86,10 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 
 With [[https://github.com/emacs-evil/evil][evil]], the second column applies in normal state, which
 shadows the first.  It follows evil-collection's conventions and leaves
-=j=, =k=, =SPC= and evil's other keys to evil, except the tier keys,
-which replace evil's =t=, =>=, =<=, =*= and =m= there.  Without evil,
-=<= and =>= set tiers instead of going to the start or end of the
-buffer.
+=j=, =k=, =SPC= and evil's other keys to evil, except the tier keys
+and =s=, which replace evil's =t=, =>=, =<=, =*=, =m= and =s= there.
+Without evil, =<= and =>= set tiers instead of going to the start or
+end of the buffer.
 
 =n= and =p= skip headings, blank lines and folded feeds, and say so
 when there is no further article.  In =j=, feeds sharing a title are
@@ -98,6 +99,10 @@ told apart by their feed ID, usually its URL.  With a prefix argument,
 Whenever these keys change whether an article is read, its line is
 dimmed or undimmed in place; the feeds are not reordered.
 
+=s= leaves point and the article's read state alone.  A saved
+article's line starts with ★ in place of its first space, in every
+view of the package.
+
 ** Updates and refreshing
 
 The Reading Room stays as it was drawn while the database changes, so
@@ -106,13 +111,14 @@ buffer or a timer, a feed's new title or a feed's first entry changes
 nothing in an open Reading Room: its feeds, their order, their headings
 and their articles stay, even in a feed you unfold afterwards.
 
-Only read status follows along.  An article marked read or unread
-anywhere is dimmed or undimmed in place in every Reading Room buffer,
-with point and the window left alone: from the Reading Room or an
-article opened from it, with =r= and =u= in the Elfeed search buffer,
-with =elfeed-tag= and =elfeed-untag= from Lisp, or by a sync that
-changes tags and then adds entries, as [[https://github.com/fasheng/elfeed-protocol][elfeed-protocol]] does.  A
-folded feed shows its articles' read status when unfolded.
+Only read and saved status follow along.  An article marked read or
+unread anywhere is dimmed or undimmed in place in every view of the
+package, and one saved or unsaved gains or loses its ★, with point and
+the window left alone: from the Reading Room or an article opened from
+it, with =r=, =u=, =+= and =-= in the Elfeed search buffer, with
+=elfeed-tag= and =elfeed-untag= from Lisp, or by a sync that changes
+tags and then adds entries, as [[https://github.com/fasheng/elfeed-protocol][elfeed-protocol]] does.  A folded feed
+shows its articles' read and saved status when unfolded.
 
 New articles and the new order of feeds appear when you ask for them,
 with =g= or by running =M-x elfeed-calm= again, which do the same.
@@ -221,7 +227,7 @@ leaving the text above and its month heading as they were.  Pages come
 from the entries read when the archive was drawn, so the archive does
 not change while you page through it.
 
-=/= (=s= in evil's normal state, where =/= stays evil's search) reads
+=/= (=S= in evil's normal state, where =/= stays evil's search) reads
 an Elfeed search filter, such as =+unread=, =@1-month-ago=, =#10= or a
 title regexp, and shows the feed's articles that match it, searching
 its whole history.  The archive shows the filter under its title and
@@ -230,10 +236,10 @@ says so when nothing matches, with point back on the title at the top.
 again.  The Elfeed search buffer and its filter stay as they are.
 
 Articles in the archive work as in the Reading Room, with the same
-keys: =RET=, =SPC=, =b=, =u= and =x= open, preview, browse, toggle and
-exclude them,
-and read status follows along in place in the archive and every
-Reading Room.  From an article opened there, next and previous walk the
+keys: =RET=, =SPC=, =b=, =u=, =s= and =x= open, preview, browse,
+toggle read, save and exclude them, in the Filtered section too, and
+read and saved status follow along in place in the archive and every
+other view.  From an article opened there, next and previous walk the
 archive's articles, across months and pages and only those matching
 its filter, and quitting returns to the archive.
 
@@ -241,7 +247,7 @@ its filter, and quitting returns to the archive.
 |-----------+-----------------------+------------------------------------------------------|
 | =n= / =p= | =g j= / =g k=         | Next / previous article, across months and pages     |
 | =N= / =P= | =] ]= / =[ [=         | Next / previous month heading                        |
-| =/=       | =s=                   | Filter the archive with an Elfeed search filter      |
+| =/=       | =S=                   | Filter the archive with an Elfeed search filter      |
 | =TAB=     | =TAB=                 | Fold or unfold the Filtered section                  |
 | =e=       | =e=                   | Edit or remove the rule excluding the article        |
 | =g=       |                       | Redraw from the database, keeping your place         |
@@ -410,9 +416,11 @@ subscribed.  Each feed's saved articles are newest first, its heading
 shows the age of the newest, and the feeds come in that order, newest
 first.
 
-For now, tag an article =saved= with Elfeed's own commands: =+ saved
-RET= in Elfeed's search buffer or article view.  Removing the tag the
-same way, with =-=, takes it out of Saved at the next =g=.
+Save an article with =s= on its line in any view of the package, or
+with Elfeed's own =+ saved RET= in its search buffer or article view.
+Saved, like the other views, stays as drawn: an article unsaved there,
+with =s= or =-=, keeps its line without its ★ until the next =g=,
+which takes it out.
 
 ** Exclusion rules
 

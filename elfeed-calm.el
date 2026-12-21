@@ -21,13 +21,15 @@
 ;; jump to a feed with j.  RET opens an article in Elfeed's article
 ;; view and marks it read, SPC previews it without marking it, b opens
 ;; its link in a browser and u toggles its unread tag and moves to the
-;; next article.  TAB folds or unfolds the current feed, hiding its
-;; articles under its heading, and S-TAB folds every feed, or unfolds
-;; them all if all are folded.  Folds last as long as the buffer, across
-;; redraws, and article navigation skips folded feeds.  In evil's normal state the keys follow
-;; evil-collection's conventions instead.  In an article opened from
-;; the Reading Room, Elfeed's next and previous commands follow the
-;; Reading Room, and quitting returns to it.
+;; next article.  s toggles its saved tag, in every view of the
+;; package, and a saved article's line starts with ★.  TAB folds or
+;; unfolds the current feed, hiding its articles under its heading, and
+;; S-TAB folds every feed, or unfolds them all if all are folded.
+;; Folds last as long as the buffer, across redraws, and article
+;; navigation skips folded feeds.  In evil's normal state the keys
+;; follow evil-collection's conventions instead.  In an article opened
+;; from the Reading Room, Elfeed's next and previous commands follow
+;; the Reading Room, and quitting returns to it.
 ;;
 ;; Every feed has a tier: Favorites, Regular, Casual or Library.  A
 ;; feed is Regular until put in another tier, stored in the feed's
@@ -46,11 +48,10 @@
 ;; Favorites and Saved are views of their own, in buffers of their own
 ;; with their own point and folds, and the keys of the Reading Room.
 ;; Favorites is the Reading Room narrowed to the Favorites tier.  Saved
-;; lists every stored article tagged saved, which for now is set with
-;; Elfeed's + in its search or article view: under a heading per feed
-;; with any, all of them newest first, whatever the feed's tier and
-;; rules and even if it is no longer subscribed, the feeds in the order
-;; of their newest saved article.
+;; lists every stored article tagged saved, with s or Elfeed's own +:
+;; under a heading per feed with any, all of them newest first,
+;; whatever the feed's tier and rules and even if it is no longer
+;; subscribed, the feeds in the order of their newest saved article.
 ;;
 ;; In every view of the package, 1 opens the Reading Room, 2 the
 ;; directory, 3 Elfeed's search buffer, 4 Favorites and 5 Saved; in
@@ -76,13 +77,14 @@
 ;; redraws it again once Elfeed has no request left.
 ;;
 ;; The view stays as drawn while the database changes, say during a
-;; fetch, so nothing moves under the reader.  Only read status follows
-;; along: an article marked read or unread anywhere, by Elfeed's own
-;; commands or by a sync, is dimmed or undimmed in place.  New articles
-;; and the new order of feeds wait for g, G or M-x elfeed-calm, which
-;; redraw from the database and keep each window on the same article or
-;; feed, on the same row; an article no longer listed gives way to its
-;; feed's heading.  An article opened before goes on from there too.
+;; fetch, so nothing moves under the reader.  Only read and saved
+;; status follow along: an article marked read or unread anywhere, by
+;; Elfeed's own commands or by a sync, is dimmed or undimmed in place,
+;; and one saved or unsaved gains or loses its ★.  New articles and the
+;; new order of feeds wait for g, G or M-x elfeed-calm, which redraw
+;; from the database and keep each window on the same article or feed,
+;; on the same row; an article no longer listed gives way to its feed's
+;; heading.  An article opened before goes on from there too.
 ;;
 ;; `elfeed-calm-rules' hides articles of a feed from the Reading Room
 ;; and the directory: rules on an article's title, tags, authors, link
@@ -352,15 +354,19 @@ shrinks to nothing when the window is too narrow."
 
 (defun elfeed-calm--insert-article (entry &optional explanation)
   "Insert ENTRY's article line, its title dimmed if ENTRY is read.
-EXPLANATION, if non-nil, follows the title after a dash, in the face
-`elfeed-calm-explanation'."
+The title follows two spaces, the first of them ★ if ENTRY is tagged
+`saved'.  The second is displayed as a stretch to column 2, so the
+title starts there however wide the mark.  EXPLANATION, if non-nil,
+follows the title after a dash, in the face `elfeed-calm-explanation'."
   ;; Title as in the Elfeed search buffer, falling back to the link.
   (let ((title (or (elfeed-meta entry :title) (elfeed-entry-title entry))))
     (when (member title '(nil ""))
       (setq title (elfeed-entry-link entry)))
     (unless (memq 'unread (elfeed-entry-tags entry))
       (setq title (propertize title 'face 'elfeed-calm-read-article)))
-    (insert (propertize (concat "  " title
+    (insert (propertize (concat (if (elfeed-tagged-p 'saved entry) "★" " ")
+                                (propertize " " 'display '(space :align-to 2))
+                                title
                                 (when explanation
                                   (propertize (concat " — " explanation)
                                               'face 'elfeed-calm-explanation))
@@ -628,7 +634,7 @@ window keeps that line on its screen row."
       (elfeed-calm--draw-feeds
        "Saved" (elfeed-calm--saved-groups)
        (concat "No saved articles.  "
-               "Tag one saved with + in Elfeed's search or article view.")))
+               "Save one with s on its line in any view.")))
      (t
       (let ((groups (elfeed-calm-groups)))
         (elfeed-calm--draw-feeds
@@ -646,14 +652,19 @@ window keeps that line on its screen row."
         (elfeed-calm--scroll row)))
     (goto-char (funcall finder))))
 
-(defun elfeed-calm--dim (&optional entries unread)
-  "Dim read articles' lines in every view of the package, undim the rest.
-Elfeed runs its tag hooks before it changes tags: ENTRIES are about to
-be marked unread if UNREAD is non-nil, or read otherwise.  The cost
-grows with the number of ENTRIES plus that of article lines."
+(defun elfeed-calm--sync (&optional entries tags untag)
+  "Show the tags of articles on their lines in every view of the package.
+Dim read articles' titles and undim the rest, and start saved
+articles' lines with ★ and the rest with a space.  Elfeed runs its
+tag hooks before it changes tags: TAGS are about to be added to
+ENTRIES, or removed from them if UNTAG is non-nil.  The cost grows
+with the number of ENTRIES plus that of article lines."
   (let ((pending (make-hash-table :test #'eq)))
     (dolist (entry entries)
-      (puthash entry t pending))
+      (puthash entry (if untag
+                         (cl-set-difference (elfeed-entry-tags entry) tags)
+                       (append tags (elfeed-entry-tags entry)))
+               pending))
     (dolist (buffer (buffer-list))
       (with-current-buffer buffer
         (when (derived-mode-p 'elfeed-calm-mode)
@@ -664,28 +675,33 @@ grows with the number of ENTRIES plus that of article lines."
                 (when-let* ((id (get-text-property (point)
                                                    'elfeed-calm-entry-id))
                             (entry (elfeed-db-get-entry id)))
-                  ;; The title follows two spaces of indentation and
-                  ;; ends where an explanation's face begins.
-                  (put-text-property
-                   (+ (point) 2)
-                   (next-single-property-change (+ (point) 2) 'face nil
-                                                (pos-eol))
-                   'face
-                   (unless (if (gethash entry pending)
-                               unread
-                             (elfeed-tagged-p 'unread entry))
-                     'elfeed-calm-read-article)))
+                  (let* ((new (gethash entry pending (elfeed-entry-tags entry)))
+                         (mark (if (memq 'saved new) ?★ ?\s)))
+                    ;; The title follows two characters of indentation
+                    ;; and ends where an explanation's face begins.
+                    (put-text-property
+                     (+ (point) 2)
+                     (next-single-property-change (+ (point) 2) 'face nil
+                                                  (pos-eol))
+                     'face
+                     (unless (memq 'unread new) 'elfeed-calm-read-article))
+                    ;; Inserted before the old mark goes, the new one
+                    ;; leaves every point and window start in place.
+                    (unless (eq (char-after) mark)
+                      (insert (propertize (string mark)
+                                          'elfeed-calm-entry-id id))
+                      (delete-char 1))))
                 (forward-line 1)))))))))
 
 (defun elfeed-calm--tag-hook (entries tags)
-  "Undim ENTRIES in every view of the package if TAGS has `unread'."
-  (when (memq 'unread tags)
-    (elfeed-calm--dim entries t)))
+  "Show on their lines that ENTRIES gain TAGS, if `unread' or `saved'."
+  (when (or (memq 'unread tags) (memq 'saved tags))
+    (elfeed-calm--sync entries tags)))
 
 (defun elfeed-calm--untag-hook (entries tags)
-  "Dim ENTRIES in every view of the package if TAGS has `unread'."
-  (when (memq 'unread tags)
-    (elfeed-calm--dim entries)))
+  "Show on their lines that ENTRIES lose TAGS, if `unread' or `saved'."
+  (when (or (memq 'unread tags) (memq 'saved tags))
+    (elfeed-calm--sync entries tags t)))
 
 ;; Reading Room commands
 
@@ -700,6 +716,7 @@ grows with the number of ENTRIES plus that of article lines."
   "SPC" #'elfeed-calm-preview
   "b" #'elfeed-calm-browse-url
   "u" #'elfeed-calm-toggle-unread
+  "s" #'elfeed-calm-toggle-saved
   "x" #'elfeed-calm-exclude
   "TAB" #'elfeed-calm-toggle-feed
   "<backtab>" #'elfeed-calm-toggle-all-feeds
@@ -723,21 +740,23 @@ The other views are Favorites, Saved, a feed's archive and the
 directory.
 Each heading line carries its feed ID in the `elfeed-calm-feed-id'
 text property, and each article line its entry ID in the
-`elfeed-calm-entry-id' text property.  A folded feed's article lines
-are left out of the buffer.
+`elfeed-calm-entry-id' text property, and starts with ★ if the
+article is tagged `saved'.  A folded feed's article lines are left out
+of the buffer.
 
 Long lines wrap at word boundaries, so that in a narrow window a
 heading's age moves to the next screen line whole.
 
 The buffer is redrawn only on request.  Meanwhile Elfeed's tag hooks
-and `elfeed-db-update-hook' dim or undim article lines in place.
+and `elfeed-db-update-hook' dim or undim article lines and add or
+remove their ★ in place.
 
 \\{elfeed-calm-mode-map}"
   (setq-local revert-buffer-function #'elfeed-calm--redraw)
   (setq-local word-wrap t)
   (add-hook 'elfeed-tag-hook #'elfeed-calm--tag-hook)
   (add-hook 'elfeed-untag-hook #'elfeed-calm--untag-hook)
-  (add-hook 'elfeed-db-update-hook #'elfeed-calm--dim))
+  (add-hook 'elfeed-db-update-hook #'elfeed-calm--sync))
 
 (defvar-keymap elfeed-calm-archive-mode-map
   :doc "Keymap for `elfeed-calm-archive-mode'.
@@ -802,6 +821,8 @@ titles within a tier.  Each feed's line carries its feed ID in the
   "Elfeed-Calm-Saved"
   "Major mode for Saved, which lists every stored article tagged `saved'.
 Each is under the heading of its feed, whatever the feed's tier and rules.
+The view stays as drawn: an article whose tag is removed keeps its
+line, without its ★, until the next redraw.
 
 \\{elfeed-calm-saved-mode-map}")
 
@@ -823,6 +844,7 @@ Each is under the heading of its feed, whatever the feed's tier and rules.
     "go" #'elfeed-calm-browse-url
     "gx" #'elfeed-calm-browse-url
     "u" #'elfeed-calm-toggle-unread
+    "s" #'elfeed-calm-toggle-saved
     "x" #'elfeed-calm-exclude
     "gr" #'elfeed-calm-update
     "d" #'elfeed-calm-directory
@@ -840,9 +862,9 @@ Each is under the heading of its feed, whatever the feed's tier and rules.
     "q" #'quit-window
     "ZZ" #'quit-window
     "ZQ" #'quit-window)
-  ;; In an archive / stays evil's search.
+  ;; In an archive / stays evil's search, and s saves as elsewhere.
   (evil-define-key* 'normal elfeed-calm-archive-mode-map
-    "s" #'elfeed-calm-archive-search
+    "S" #'elfeed-calm-archive-search
     "e" #'elfeed-calm-edit-rule))
 
 (defun elfeed-calm--find (property value)
@@ -1076,6 +1098,17 @@ Then move to the next article, if there is one."
       (elfeed-tag entry 'unread))
     (ignore-error user-error
       (elfeed-calm--goto 'elfeed-calm-entry-id 1 "article"))))
+
+(defun elfeed-calm-toggle-saved ()
+  "Toggle the `saved' tag of the article on this line, leaving point.
+The article's lines in every view of the package start with ★ while it
+is saved.  Saved lists it from its next redraw on, whatever its
+feed's tier and rules."
+  (interactive nil elfeed-calm-mode)
+  (let ((entry (elfeed-calm--entry)))
+    (if (elfeed-tagged-p 'saved entry)
+        (elfeed-untag entry 'saved)
+      (elfeed-tag entry 'saved))))
 
 (defvar-local elfeed-calm--fetching nil
   "Non-nil while the buffer waits for the fetch `elfeed-calm-update' began.")
