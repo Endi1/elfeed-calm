@@ -3511,7 +3511,8 @@ the ★."
 
 (ert-deftest elfeed-calm-test-save-in-filtered-section ()
   "s saves an article of an archive's Filtered section.
-The ★ leaves the title dimmed and the explanation in its face."
+The ★ leaves the title dimmed and the explanation in its face, as the
+… of a partly read article does, before the explanation."
   (elfeed-calm-test-with-fixture
     (let ((elfeed-calm-rules (elfeed-calm-test--filter-prolific)))
       (call-interactively #'elfeed-calm)
@@ -3525,7 +3526,25 @@ The ★ leaves the title dimmed and the explanation in its face."
                      '(("Prolific Daily" . elfeed-calm-title)
                        ("Filtered (6)" . elfeed-calm-feed-heading)
                        ("Prolific Daily post 1" . elfeed-calm-read-article)
-                       (" — title matches \"post 1$\"" . elfeed-calm-explanation)))))))
+                       (" — title matches \"post 1$\"" . elfeed-calm-explanation))))
+      ;; Partly read, it shows its … before the explanation, in
+      ;; place and after g, and loses it in place.
+      (elfeed-calm-test--lengthen (elfeed-calm-test--entry
+                                   "https://prolific.example/feed" 1))
+      (dolist (keys '("RET SPC q" "g"))
+        (execute-kbd-macro (kbd keys))
+        (should (equal (elfeed-calm-test--line)
+                       "★ Prolific Daily post 1 … — title matches \"post 1$\""))
+        (should (equal (seq-take (elfeed-calm-test--runs 'face) 5)
+                       '(("Prolific Daily" . elfeed-calm-title)
+                         ("Filtered (6)" . elfeed-calm-feed-heading)
+                         ("Prolific Daily post 1" . elfeed-calm-read-article)
+                         (" …" . elfeed-calm-partial)
+                         (" — title matches \"post 1$\""
+                          . elfeed-calm-explanation)))))
+      (execute-kbd-macro (kbd "RET M-> C-l q"))
+      (should (equal (elfeed-calm-test--line)
+                     "★ Prolific Daily post 1 — title matches \"post 1$\"")))))
 
 (ert-deftest elfeed-calm-test-saved-outlives-latest-and-library ()
   "An article saved with s stays in Saved once out of the Reading Room.
@@ -3667,6 +3686,224 @@ Some sentences are worth keeping.
                                    (elfeed-calm-test--capture
                                     (kbd "c a C-c C-c"))))))
       (evil-mode -1))))
+
+;;; Reading progress
+
+(defun elfeed-calm-test--lengthen (&rest entries)
+  "Give each of ENTRIES a hundred lines of text, longer than any window."
+  (dolist (entry entries)
+    (setf (elfeed-entry-content entry)
+          (elfeed-ref (mapconcat (lambda (n) (format "Paragraph %d\n" n))
+                                 (number-sequence 1 100)))))
+  entries)
+
+(defun elfeed-calm-test--partial (&optional buffer)
+  "Return the titles marked partly read in BUFFER, by default *elfeed-calm*.
+Each mark is checked to be a … after the title, following a space, in
+the face `elfeed-calm-partial'."
+  (with-current-buffer (or buffer "*elfeed-calm*")
+    (save-excursion
+      (goto-char (point-min))
+      (cl-loop for match = (text-property-search-forward
+                            'face 'elfeed-calm-partial t)
+               while match
+               for title = (buffer-substring-no-properties
+                            (+ (pos-bol) 2) (prop-match-beginning match))
+               do (should (equal (buffer-substring-no-properties
+                                  (prop-match-beginning match) (pos-eol))
+                                 " …"))
+               collect title))))
+
+(ert-deftest elfeed-calm-test-resume-reading-position ()
+  "An article left partway through reopens where it was left.
+Scrolled into and quit, its line gains a … after the title in place,
+which u leaves, and every view shows; reopened, its window starts
+there, with point on it.  Showing another article in its place, even
+a preview scrolled from the view, or killing it, keeps the place too;
+walking back to it with p restores it.  The place survives Elfeed saving
+and reloading its database.  Left at its end, or at its beginning,
+the article forgets the place and loses its … in every view at once."
+  (elfeed-calm-test-with-fixture
+    (pcase-let ((`(,first ,second)
+                 (elfeed-calm-test--lengthen
+                  (elfeed-calm-test--entry elfeed-calm-test--journal 1)
+                  (elfeed-calm-test--entry elfeed-calm-test--journal 2))))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Served Journal post 1")
+      (execute-kbd-macro (kbd "RET SPC"))
+      (let ((start (window-start)))
+        (execute-kbd-macro (kbd "q"))
+        (should (= (elfeed-meta first :elfeed-calm-position) start))
+        (should (equal (elfeed-calm-test--partial) '("Served Journal post 1")))
+        (execute-kbd-macro (kbd "u"))
+        (should (elfeed-tagged-p 'unread first))
+        (should (equal (elfeed-calm-test--partial) '("Served Journal post 1")))
+        (execute-kbd-macro (kbd "p RET"))
+        (should (= (window-start) start))
+        (should (= (point) start)))
+      (execute-kbd-macro (kbd "SPC"))
+      (let ((start (window-start)))
+        (execute-kbd-macro (kbd "n SPC p"))
+        (should (= (window-start) start))
+        (execute-kbd-macro (kbd "n SPC"))
+        (let ((start (window-start)))
+          (kill-buffer)
+          (should (= (elfeed-meta second :elfeed-calm-position) start)))
+        (should (equal (elfeed-calm-test--partial)
+                       '("Served Journal post 1" "Served Journal post 2")))
+        (elfeed-db-save)
+        (kill-buffer "*elfeed-calm*")
+        (setq elfeed-db nil elfeed-db-feeds nil elfeed-db-entries nil
+              elfeed-db-index nil)
+        (elfeed-db-load)
+        (call-interactively #'elfeed-calm)
+        (should (equal (elfeed-calm-test--partial)
+                       '("Served Journal post 1" "Served Journal post 2")))
+        (elfeed-calm-test--goto "▾ Served Journal  1d")
+        (execute-kbd-macro (kbd "RET"))
+        (elfeed-calm-test--goto "  Served Journal post 1 …")
+        (execute-kbd-macro (kbd "RET"))
+        (should (= (window-start) start)))
+      (let ((archive elfeed-calm--room))
+        (execute-kbd-macro (kbd "M-> C-l q"))
+        (dolist (buffer (list archive "*elfeed-calm*"))
+          (should (equal (elfeed-calm-test--partial buffer)
+                         '("Served Journal post 2"))))
+        (elfeed-calm-test--goto "  Served Journal post 2 …")
+        (execute-kbd-macro (kbd "RET DEL q"))
+        (dolist (buffer (list archive "*elfeed-calm*"))
+          (should-not (elfeed-calm-test--partial buffer)))
+        ;; Scrolled from the view, a preview keeps its place when the
+        ;; next preview replaces it.
+        (execute-kbd-macro (kbd "SPC C-M-v"))
+        (let ((start (window-start (get-buffer-window "*elfeed-entry*"))))
+          (should (> start 1))
+          (execute-kbd-macro (kbd "p SPC"))
+          (should (= (elfeed-meta
+                      (elfeed-calm-test--entry elfeed-calm-test--journal 2)
+                      :elfeed-calm-position)
+                     start))
+          (should (equal (elfeed-calm-test--partial archive)
+                         '("Served Journal post 2"))))))))
+
+(ert-deftest elfeed-calm-test-resume-in-narrower-window ()
+  "An article reopened in a narrower window starts on a whole screen line.
+Its place, recorded partway through a long line of a wider window,
+moves back to the start of the screen line it falls in, here the
+start of the line, which the narrower window truncates."
+  (elfeed-calm-test-with-fixture
+    (let ((entry (elfeed-calm-test--entry "https://dormant.example/feed" 2)))
+      (setf (elfeed-entry-content entry)
+            ;; Each line longer than a window's page.
+            (elfeed-ref (mapconcat (lambda (n)
+                                     (format "Paragraph %d %s\n" n
+                                             (make-string 3000 ?x)))
+                                   (number-sequence 1 3))))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Dormant Diary post 2")
+      (execute-kbd-macro (kbd "RET SPC q"))
+      (let ((position (elfeed-meta entry :elfeed-calm-position)))
+        (execute-kbd-macro (kbd "C-x 3 RET"))
+        (should (= (window-start) (point)
+                   (save-excursion (goto-char position) (pos-bol))))))))
+
+(ert-deftest elfeed-calm-test-restart-article ()
+  "r reads an article from its beginning, forgetting its place.
+In the article, it goes to the beginning.  On a view's line, it opens
+the article there at its beginning and marks it read, even while a
+preview shows it further on.  Off an article, r says there is none."
+  (elfeed-calm-test-with-fixture
+    (let ((entry (car (elfeed-calm-test--lengthen
+                       (elfeed-calm-test--entry
+                        "https://dormant.example/feed" 2)))))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Dormant Diary post 2")
+      (execute-kbd-macro (kbd "RET SPC SPC r"))
+      (should (= (point) (point-min)))
+      (should (= (window-start) (point-min)))
+      (should-not (elfeed-meta entry :elfeed-calm-position))
+      (execute-kbd-macro (kbd "SPC q u"))
+      (elfeed-calm-test--goto "  Dormant Diary post 2 …")
+      (execute-kbd-macro (kbd "SPC"))
+      (should (elfeed-tagged-p 'unread entry))
+      (should (> (window-start (get-buffer-window "*elfeed-entry*"))
+                 (point-min)))
+      (execute-kbd-macro (kbd "r"))
+      (should (eq elfeed-show-entry entry))
+      (should (= (window-start) (point-min)))
+      (should-not (elfeed-tagged-p 'unread entry))
+      (should-not (elfeed-calm-test--partial))
+      (execute-kbd-macro (kbd "q"))
+      (elfeed-calm-test--goto "▾ Dormant Diary  1y")
+      (should (equal (should-error (execute-kbd-macro (kbd "r")))
+                     '(user-error "No article on this line"))))))
+
+(ert-deftest elfeed-calm-test-evil-restart-article ()
+  "With `evil-mode', r restarts an article in normal state.
+It does so in the article and on a view's line."
+  (elfeed-calm-test-with-fixture
+    (unwind-protect
+        (progn
+          (elfeed-calm-test--lengthen
+           (elfeed-calm-test--entry "https://dormant.example/feed" 2))
+          (evil-mode 1)
+          (call-interactively #'elfeed-calm)
+          (elfeed-calm-test--goto "  Dormant Diary post 1")
+          (execute-kbd-macro (kbd "g j RET C-f"))
+          (should (eq evil-state 'normal))
+          (execute-kbd-macro (kbd "r"))
+          (should (= (window-start) (point-min)))
+          ;; Without evil-collection, q records a macro in an article.
+          (execute-kbd-macro (kbd "C-f C-x b *elfeed-calm* RET"))
+          (should (equal (elfeed-calm-test--partial) '("Dormant Diary post 2")))
+          (should (eq evil-state 'normal))
+          (execute-kbd-macro (kbd "r"))
+          (should-not (elfeed-calm-test--partial)))
+      (evil-mode -1))))
+
+(ert-deftest elfeed-calm-test-reading-position-only-from-views ()
+  "An article opened from Elfeed's search keeps no place and starts at the top.
+That holds in the buffer of an article opened from a view and left
+for the search without quitting it, even when it is killed."
+  (elfeed-calm-test-with-fixture
+    (let* ((entry (car (elfeed-calm-test--lengthen
+                        (elfeed-calm-test--entry elfeed-calm-test--journal 2))))
+           (elfeed-search-filter "@6-months-ago"))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Served Journal post 2")
+      (execute-kbd-macro (kbd "RET SPC M-x elfeed-search RET"))
+      (let ((position (elfeed-meta entry :elfeed-calm-position)))
+        (goto-char (point-min))
+        (re-search-forward "Served Journal post 2")
+        (execute-kbd-macro (kbd "RET"))
+        (should (eq elfeed-show-entry entry))
+        (should (= (window-start) (point-min)))
+        (execute-kbd-macro (kbd "SPC SPC C-x k RET"))
+        (should-not (get-buffer "*elfeed-entry*"))
+        (should (= (elfeed-meta entry :elfeed-calm-position) position))))))
+
+(ert-deftest elfeed-calm-test-partial-mark-option ()
+  "`elfeed-calm-partial-mark' nil shows no mark, but places are kept.
+Another mark shows instead of …."
+  (elfeed-calm-test-with-fixture
+    (let ((elfeed-calm-partial-mark nil))
+      (elfeed-calm-test--lengthen
+       (elfeed-calm-test--entry "https://dormant.example/feed" 2))
+      (call-interactively #'elfeed-calm)
+      (elfeed-calm-test--goto "  Dormant Diary post 2")
+      (execute-kbd-macro (kbd "RET SPC"))
+      (let ((start (window-start)))
+        (execute-kbd-macro (kbd "q"))
+        (should (equal (elfeed-calm-test--line) "  Dormant Diary post 2"))
+        (execute-kbd-macro (kbd "g"))
+        (should (equal (elfeed-calm-test--line) "  Dormant Diary post 2"))
+        (execute-kbd-macro (kbd "RET"))
+        (should (= (window-start) start)))
+      (execute-kbd-macro (kbd "q"))
+      (let ((elfeed-calm-partial-mark "(reading)"))
+        (execute-kbd-macro (kbd "g"))
+        (should (equal (elfeed-calm-test--line)
+                       "  Dormant Diary post 2 (reading)"))))))
 
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here

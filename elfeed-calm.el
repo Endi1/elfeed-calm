@@ -31,6 +31,10 @@
 ;; from the Reading Room, Elfeed's next and previous commands follow
 ;; the Reading Room, and quitting returns to it.
 ;;
+;; An article opened from a view and left partway through reopens
+;; there from any view, marked meanwhile with
+;; `elfeed-calm-partial-mark'; r reads it from its beginning again.
+;;
 ;; Every feed has a tier: Favorites, Regular, Casual or Library.  A
 ;; feed is Regular until put in another tier, stored in the feed's
 ;; Elfeed metadata under :elfeed-calm-tier, which Elfeed saves with its
@@ -77,14 +81,16 @@
 ;; redraws it again once Elfeed has no request left.
 ;;
 ;; The view stays as drawn while the database changes, say during a
-;; fetch, so nothing moves under the reader.  Only read and saved
-;; status follow along: an article marked read or unread anywhere, by
-;; Elfeed's own commands or by a sync, is dimmed or undimmed in place,
-;; and one saved or unsaved gains or loses its ★.  New articles and the
-;; new order of feeds wait for g, G or M-x elfeed-calm, which redraw
-;; from the database and keep each window on the same article or feed,
-;; on the same row; an article no longer listed gives way to its feed's
-;; heading.  An article opened before goes on from there too.
+;; fetch, so nothing moves under the reader.  Only read, saved and
+;; progress status follow along: an article marked read or unread
+;; anywhere, by Elfeed's own commands or by a sync, is dimmed or
+;; undimmed in place, one saved or unsaved gains or loses its ★, and
+;; one left partway or finished gains or loses its partial mark.  New
+;; articles and the new order of feeds wait for g, G or M-x
+;; elfeed-calm, which redraw from the database and keep each window on
+;; the same article or feed, on the same row; an article no longer
+;; listed gives way to its feed's heading.  An article opened before
+;; goes on from there too.
 ;;
 ;; `elfeed-calm-rules' hides articles of a feed from the Reading Room
 ;; and the directory: rules on an article's title, tags, authors, link
@@ -126,6 +132,16 @@
 (defcustom elfeed-calm-archive-page-size 100
   "Number of articles a feed's archive shows at first and adds at each step."
   :type 'natnum)
+
+(defcustom elfeed-calm-partial-mark "…"
+  "Mark after the title of a partly read article in the views, or nil.
+An article is partly read while it has a reading position, kept in
+its `elfeed-meta' under :elfeed-calm-position: opened from a view of
+the package, it was left neither at its beginning nor with its end in
+the window.  The mark follows the title after a space, in the face
+`elfeed-calm-partial'.  nil shows no mark; positions are remembered
+and restored either way.  A change shows when a view is next redrawn."
+  :type '(choice (const :tag "No mark" nil) string))
 
 (defcustom elfeed-calm-rules nil
   "Rules that exclude a feed's articles from the Reading Room and directory.
@@ -175,6 +191,9 @@ still lists it.  Nothing is deleted or marked read."
 
 (defface elfeed-calm-explanation '((t :inherit shadow))
   "Face for what excludes an article, after its title in an archive.")
+
+(defface elfeed-calm-partial '((t :inherit shadow))
+  "Face for `elfeed-calm-partial-mark', after a partly read article's title.")
 
 (defconst elfeed-calm--tiers
   '(("Favorites" . favorites) ("Regular") ("Casual" . casual)
@@ -362,8 +381,10 @@ shrinks to nothing when the window is too narrow."
   "Insert ENTRY's article line, its title dimmed if ENTRY is read.
 The title follows two spaces, the first of them ★ if ENTRY is tagged
 `saved'.  The second is displayed as a stretch to column 2, so the
-title starts there however wide the mark.  EXPLANATION, if non-nil,
-follows the title after a dash, in the face `elfeed-calm-explanation'."
+title starts there however wide the mark.  If ENTRY is partly read,
+`elfeed-calm-partial-mark' follows the title after a space, in the
+face `elfeed-calm-partial'.  EXPLANATION, if non-nil, follows after a
+dash, in the face `elfeed-calm-explanation'."
   ;; Title as in the Elfeed search buffer, falling back to the link.
   (let ((title (or (elfeed-meta entry :title) (elfeed-entry-title entry))))
     (when (member title '(nil ""))
@@ -373,6 +394,12 @@ follows the title after a dash, in the face `elfeed-calm-explanation'."
     (insert (propertize (concat (if (elfeed-tagged-p 'saved entry) "★" " ")
                                 (propertize " " 'display '(space :align-to 2))
                                 title
+                                (when (and elfeed-calm-partial-mark
+                                           (elfeed-meta
+                                            entry :elfeed-calm-position))
+                                  (propertize
+                                   (concat " " elfeed-calm-partial-mark)
+                                   'face 'elfeed-calm-partial))
                                 (when explanation
                                   (propertize (concat " — " explanation)
                                               'face 'elfeed-calm-explanation))
@@ -659,12 +686,14 @@ window keeps that line on its screen row."
     (goto-char (funcall finder))))
 
 (defun elfeed-calm--sync (&optional entries tags untag)
-  "Show the tags of articles on their lines in every view of the package.
-Dim read articles' titles and undim the rest, and start saved
-articles' lines with ★ and the rest with a space.  Elfeed runs its
-tag hooks before it changes tags: TAGS are about to be added to
-ENTRIES, or removed from them if UNTAG is non-nil.  The cost grows
-with the number of ENTRIES plus that of article lines."
+  "Show the tags and progress of articles on their lines in every view.
+Dim read articles' titles and undim the rest, start saved articles'
+lines with ★ and the rest with a space, and add
+`elfeed-calm-partial-mark' after the titles of partly read articles
+and remove it from the rest.  Elfeed runs its tag hooks before it
+changes tags: TAGS are about to be added to ENTRIES, or removed from
+them if UNTAG is non-nil.  The cost grows with the number of ENTRIES
+plus that of article lines."
   (let ((pending (make-hash-table :test #'eq)))
     (dolist (entry entries)
       (puthash entry (if untag
@@ -682,15 +711,28 @@ with the number of ENTRIES plus that of article lines."
                                                    'elfeed-calm-entry-id))
                             (entry (elfeed-db-get-entry id)))
                   (let* ((new (gethash entry pending (elfeed-entry-tags entry)))
-                         (mark (if (memq 'saved new) ?★ ?\s)))
-                    ;; The title follows two characters of indentation
-                    ;; and ends where an explanation's face begins.
+                         (mark (if (memq 'saved new) ?★ ?\s))
+                         ;; The title follows two characters of
+                         ;; indentation and ends where the face of a
+                         ;; partial mark or an explanation begins.
+                         (end (next-single-property-change
+                               (+ (point) 2) 'face nil (pos-eol)))
+                         (marked (eq (get-text-property end 'face)
+                                     'elfeed-calm-partial))
+                         (partial (elfeed-meta entry :elfeed-calm-position)))
                     (put-text-property
-                     (+ (point) 2)
-                     (next-single-property-change (+ (point) 2) 'face nil
-                                                  (pos-eol))
+                     (+ (point) 2) end
                      'face
                      (unless (memq 'unread new) 'elfeed-calm-read-article))
+                    (cond ((and marked (not partial))
+                           (delete-region end (next-single-property-change
+                                               end 'face nil (pos-eol))))
+                          ((and partial (not marked) elfeed-calm-partial-mark)
+                           (save-excursion
+                             (goto-char end)
+                             (insert (propertize
+                                      (concat " " elfeed-calm-partial-mark)
+                                      'face 'elfeed-calm-partial)))))
                     ;; Inserted before the old mark goes, the new one
                     ;; leaves every point and window start in place.
                     (unless (eq (char-after) mark)
@@ -720,6 +762,7 @@ with the number of ENTRIES plus that of article lines."
   "j" #'elfeed-calm-jump-to-feed
   "RET" #'elfeed-calm-open
   "SPC" #'elfeed-calm-preview
+  "r" #'elfeed-calm-restart
   "b" #'elfeed-calm-browse-url
   "u" #'elfeed-calm-toggle-unread
   "s" #'elfeed-calm-toggle-saved
@@ -747,16 +790,17 @@ The other views are Favorites, Saved, a feed's archive and the
 directory.
 Each heading line carries its feed ID in the `elfeed-calm-feed-id'
 text property, and each article line its entry ID in the
-`elfeed-calm-entry-id' text property, and starts with ★ if the
-article is tagged `saved'.  A folded feed's article lines are left out
-of the buffer.
+`elfeed-calm-entry-id' text property, starts with ★ if the article
+is tagged `saved', and has `elfeed-calm-partial-mark' after its title
+if it is partly read.  A folded feed's article lines are left out of
+the buffer.
 
 Long lines wrap at word boundaries, so that in a narrow window a
 heading's age moves to the next screen line whole.
 
 The buffer is redrawn only on request.  Meanwhile Elfeed's tag hooks
 and `elfeed-db-update-hook' dim or undim article lines and add or
-remove their ★ in place.
+remove their ★ in place, and partial marks follow reading positions.
 
 \\{elfeed-calm-mode-map}"
   (setq-local revert-buffer-function #'elfeed-calm--redraw)
@@ -834,6 +878,7 @@ line, without its ★, until the next redraw.
 \\{elfeed-calm-saved-mode-map}")
 
 (declare-function evil-define-key* "evil-core")
+(declare-function evil-define-minor-mode-key "evil-core")
 
 ;; In evil's normal state, which shadows the keys above, the Reading
 ;; Room follows evil-collection's conventions, leaving j, k and SPC to
@@ -848,6 +893,7 @@ line, without its ★, until the next redraw.
     "J" #'elfeed-calm-jump-to-feed
     (kbd "RET") #'elfeed-calm-open
     "gO" #'elfeed-calm-preview
+    "r" #'elfeed-calm-restart
     "go" #'elfeed-calm-browse-url
     "gx" #'elfeed-calm-browse-url
     "u" #'elfeed-calm-toggle-unread
@@ -873,7 +919,11 @@ line, without its ★, until the next redraw.
   ;; In an archive / stays evil's search, and s saves as elsewhere.
   (evil-define-key* 'normal elfeed-calm-archive-mode-map
     "S" #'elfeed-calm-archive-search
-    "e" #'elfeed-calm-edit-rule))
+    "e" #'elfeed-calm-edit-rule)
+  ;; Unlike `evil-define-key*', this binding is active as soon as the
+  ;; minor mode is turned on in a buffer already in normal state.
+  (evil-define-minor-mode-key 'normal 'elfeed-calm-article-mode
+    "r" #'elfeed-calm-restart))
 
 (defun elfeed-calm--find (property value)
   "Return the start of the first text with PROPERTY `equal' to VALUE, or nil."
@@ -1049,7 +1099,8 @@ If point is on an article, it moves to the article's feed heading."
 (defun elfeed-calm-open ()
   "Open the article on this line with `elfeed-show-entry' and mark it read.
 In the article, Elfeed's next and previous commands walk the articles
-of this view, and quitting returns here.
+of this view, and quitting returns here.  A partly read article opens
+where it was left.
 
 On a feed's heading, open the feed's archive in this window instead,
 from its first page and without a filter.  On an archive's line of
@@ -1285,10 +1336,15 @@ It takes over Elfeed's article commands on whatever keys they are:
 that call them, walk the articles of that view instead of the search
 buffer, and `quit-window' and `kill-current-buffer' return to it.
 
+The article's reading position, the start of its window, is recorded
+before every command in it, and when another article replaces it or
+its buffer is killed; see `elfeed-calm-partial-mark'.
+
 `elfeed-show-entry' turns the mode off by resetting the major mode, so
 an article opened from elsewhere in the same buffer is unaffected."
   :interactive nil
   :keymap (define-keymap
+            "r" #'elfeed-calm-restart
             "<remap> <elfeed-show-next>" #'elfeed-calm-article-next
             "<remap> <elfeed-show-prev>" #'elfeed-calm-article-previous
             "<remap> <elfeed-show-scroll-up-or-next>"
@@ -1296,22 +1352,80 @@ an article opened from elsewhere in the same buffer is unaffected."
             "<remap> <elfeed-show-scroll-down-or-prev>"
             #'elfeed-calm-article-scroll-down-or-previous
             "<remap> <quit-window>" #'elfeed-calm-article-quit
-            "<remap> <kill-current-buffer>" #'elfeed-calm-article-kill))
+            "<remap> <kill-current-buffer>" #'elfeed-calm-article-kill)
+  (when elfeed-calm-article-mode
+    (dolist (hook '(pre-command-hook change-major-mode-hook kill-buffer-hook))
+      (add-hook hook #'elfeed-calm--record-position nil t))))
 
-(defun elfeed-calm--show (entry room window &optional switch)
+(defun elfeed-calm--set-position (entry position)
+  "Make POSITION ENTRY's reading position, or forget it if POSITION is nil.
+When ENTRY gains or loses a position, show or remove its partial mark
+in every view; see `elfeed-calm--sync'."
+  (let ((old (elfeed-meta entry :elfeed-calm-position)))
+    (unless (eql old position)
+      (setf (elfeed-meta entry :elfeed-calm-position) position)
+      (unless (and old position)
+        (elfeed-calm--sync)))))
+
+(defun elfeed-calm--record-position ()
+  "Remember where the window showing this article starts, if it does.
+At the article's beginning, or with its end in the window, forget the
+position instead.  Only for an article in `elfeed-calm-article-mode':
+`kill-buffer-hook' outlives the mode in Elfeed's reused buffer."
+  (when-let* ((elfeed-calm-article-mode)
+              (window (get-buffer-window)))
+    (let ((start (window-start window))
+          (height (window-body-height window t)))
+      (elfeed-calm--set-position
+       elfeed-show-entry
+       (unless (or (= start (point-min))
+                   (<= (cdr (window-text-pixel-size
+                             window start (point-max) nil (1+ height)))
+                       height))
+         start)))))
+
+(defun elfeed-calm--show (entry room window &optional switch restart)
   "Show ENTRY with `elfeed-show-entry', displaying it with SWITCH.
 SWITCH defaults to `elfeed-show-entry-switch'.  The article walks the
 Reading Room or archive ROOM and returns to WINDOW; see
-`elfeed-calm-article-mode'."
+`elfeed-calm-article-mode'.  If ENTRY has a reading position, its
+window starts on the screen line there, with point on it, unless
+RESTART is non-nil, which forgets the position instead."
   (let* ((switch (or switch elfeed-show-entry-switch))
+         article
          (elfeed-show-entry-switch
           (lambda (buffer)
             (with-current-buffer buffer
               (elfeed-calm-article-mode)
               (setq elfeed-calm--room room
                     elfeed-calm--window window))
+            (setq article buffer)
             (funcall switch buffer))))
-    (elfeed-show-entry entry)))
+    (elfeed-show-entry entry)
+    ;; Only now: replacing ENTRY shown already records its position.
+    (if restart
+        (elfeed-calm--set-position entry nil)
+      (when-let* ((position (elfeed-meta entry :elfeed-calm-position))
+                  (article-window (get-buffer-window article)))
+        (with-selected-window article-window
+          (goto-char position)
+          (vertical-motion 0)
+          (set-window-start nil (point)))))))
+
+(defun elfeed-calm-restart ()
+  "Read the article from its beginning, forgetting its reading position.
+In an article opened from a view, go to its beginning.  On an
+article's line in a view, open it at its beginning and mark it read,
+as \\[elfeed-calm-open] does."
+  (interactive nil elfeed-calm-mode elfeed-calm-article-mode)
+  (if elfeed-calm-article-mode
+      (progn
+        (goto-char (point-min))
+        (set-window-start nil (point-min))
+        (elfeed-calm--set-position elfeed-show-entry nil))
+    (let ((entry (elfeed-calm--entry)))
+      (elfeed-untag entry 'unread)
+      (elfeed-calm--show entry (current-buffer) (selected-window) nil t))))
 
 (defun elfeed-calm--entry-line (entry)
   "Return the start of ENTRY's line, or else of its feed's heading.

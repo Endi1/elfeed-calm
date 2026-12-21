@@ -103,7 +103,7 @@ Demote a feed, save an older article and exclude a recurring title. Confirm the 
 
 ** Phase 5: Article reading
 
-- [ ] 17. Save and restore per-entry reading position, with a restart command. Make partial-read indicators optional. Keep progress distinct from Elfeed's unread tag.
+- [X] 17. Save and restore per-entry reading position, with a restart command. Make partial-read indicators optional. Keep progress distinct from Elfeed's unread tag. Decided: the position is where the article's window starts, kept in the entry's Elfeed metadata under =:elfeed-calm-position=, for articles opened from a view of the package only (those opened from the Elfeed search buffer keep and restore none). An article left at its beginning or with its end in the window has no position. =r= restarts, in the article and on its line in a view. The indicator is =elfeed-calm-partial-mark= after the title, … by default, nil for none.
 - [ ] 18. Improve =elfeed-show= / =shr= rendering where real articles expose problems: reading width, typography, blockquotes, code, inline footnotes, tables and optional math rendering. Avoid replacing the HTML renderer.
 - [ ] 19. For excerpt-only feeds, support on-demand full-text retrieval, local caching and per-feed opt-in automation. Check upstream Elfeed support first. Preserve original feed content and fall back to it on failure.
 

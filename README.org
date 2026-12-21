@@ -47,13 +47,14 @@ the buffer nor in the header or mode line.
 The faces inherit standard faces, so they follow your theme.
 Customize them with =M-x customize-group RET elfeed-calm=:
 
-| Face                          | Used for                    | Inherits                        |
-|-------------------------------+-----------------------------+---------------------------------|
-| =elfeed-calm-title=           | the title of each view      | =bold=, at 1.2 times the height |
-| =elfeed-calm-feed-heading=    | feed titles                 | =bold=                          |
-| =elfeed-calm-age=             | the age on a feed's heading | =shadow=                        |
-| =elfeed-calm-read-article=    | titles of read articles     | =shadow=                        |
-| =elfeed-calm-section-heading= | names of tier sections      | =shadow= and =bold=             |
+| Face                          | Used for                         | Inherits                        |
+|-------------------------------+----------------------------------+---------------------------------|
+| =elfeed-calm-title=           | the title of each view           | =bold=, at 1.2 times the height |
+| =elfeed-calm-feed-heading=    | feed titles                      | =bold=                          |
+| =elfeed-calm-age=             | the age on a feed's heading      | =shadow=                        |
+| =elfeed-calm-read-article=    | titles of read articles          | =shadow=                        |
+| =elfeed-calm-section-heading= | names of tier sections           | =shadow= and =bold=             |
+| =elfeed-calm-partial=         | the mark of partly read articles | =shadow=                        |
 
 The view reads the local database, and neither the filter nor the
 result limit of the Elfeed search buffer applies to it.  It fetches
@@ -68,6 +69,7 @@ only when you ask with =G= (see [[*Updates and refreshing][Updates and refreshin
 | =j=       | =J=                   | Jump to a feed's heading, chosen with completion           |
 | =RET=     | =RET=                 | Open the article and mark it read, or a heading's archive  |
 | =SPC=     | =g O=                 | Preview the article in another window, leaving it unread   |
+| =r=       | =r=                   | Open the article at its beginning, forgetting your place   |
 | =b=       | =g o=, =g x=          | Open the article's link with =browse-url= and mark it read |
 | =u=       | =u=                   | Toggle the article's =unread= tag, then go to the next one |
 | =s=       | =s=                   | Toggle the article's =saved= tag, marking its line with ★  |
@@ -113,10 +115,11 @@ buffer or a timer, a feed's new title or a feed's first entry changes
 nothing in an open Reading Room: its feeds, their order, their headings
 and their articles stay, even in a feed you unfold afterwards.
 
-Only read and saved status follow along.  An article marked read or
-unread anywhere is dimmed or undimmed in place in every view of the
-package, and one saved or unsaved gains or loses its ★, with point and
-the window left alone: from the Reading Room or an article opened from
+Only read, saved and reading progress follow along.  An article marked
+read or unread anywhere is dimmed or undimmed in place in every view of
+the package, one saved or unsaved gains or loses its ★, and one left
+partway through or finished gains or loses its …, with point and the
+window left alone: from the Reading Room or an article opened from
 it, with =r=, =u=, =+= and =-= in the Elfeed search buffer, with
 =elfeed-tag= and =elfeed-untag= from Lisp, or by a sync that changes
 tags and then adds entries, as [[https://github.com/fasheng/elfeed-protocol][elfeed-protocol]] does.  A folded feed
@@ -206,6 +209,23 @@ database: a feed removed on the server stays listed while its entries
 are stored, and a server feed with no stored entries is not listed.
 The account URL must not contain the password; pass it with =:password=
 or =:password-file= instead.
+
+** Reading progress
+
+An article opened from a view of the package and left partway through,
+however you leave it, keeps its place: where its window starts, in its
+Elfeed metadata under =:elfeed-calm-position=, which Elfeed saves with
+its database.  Opened again from any view, even after restarting
+Emacs, it starts there.  An article left at its beginning, or with its
+end in the window, has no place.
+
+While it has one, its title is followed by =elfeed-calm-partial-mark=,
+… by default, in the face =elfeed-calm-partial=; set the option to nil
+for no mark.  =r= in the article goes back to its beginning and forgets
+the place.
+
+Progress is apart from read state: =u= leaves the place alone, and
+articles opened from the Elfeed search buffer keep none.
 
 ** A feed's archive
 
