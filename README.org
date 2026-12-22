@@ -55,6 +55,9 @@ Customize them with =M-x customize-group RET elfeed-calm=:
 | =elfeed-calm-read-article=    | titles of read articles          | =shadow=                        |
 | =elfeed-calm-section-heading= | names of tier sections           | =shadow= and =bold=             |
 | =elfeed-calm-partial=         | the mark of partly read articles | =shadow=                        |
+| =elfeed-calm-code=            | preformatted text in articles    | =fixed-pitch=, faintly shaded   |
+| =elfeed-calm-quote-bar=       | the bar beside quotations        | =shadow=                        |
+| =elfeed-calm-footnote=        | footnotes where referenced       | =shadow=                        |
 
 The view reads the local database, and neither the filter nor the
 result limit of the Elfeed search buffer applies to it.  It fetches
@@ -209,6 +212,34 @@ database: a feed removed on the server stays listed while its entries
 are stored, and a server feed with no stored entries is not listed.
 The account URL must not contain the password; pass it with =:password=
 or =:password-file= instead.
+
+** Article rendering
+
+An article opened from a view is still rendered by shr, with these
+changes for reading:
+
+- Its text is filled to =elfeed-calm-article-width= columns, 80 by
+  default, or to its window's width if that is narrower; nil fills it
+  as shr fills any HTML.
+- Preformatted text, such as code, is shaded, indented as the text
+  around it and never filled.
+- A quotation has a bar on each of its lines; a nested one has two.
+- A footnote shows indented after the paragraph, heading, list item or
+  other block that first refers to it, led by its number and without
+  its links back; its references stay as plain text.  A footnote is
+  the element a link names by =id= or by FreshRSS's
+  =data-sanitized-id=, if it links back to the reference or is a list
+  item referred to from a superscript.
+- Math with a TeX annotation, as KaTeX writes it, shows as that TeX
+  between =$= signs, or =$$= when displayed, in the face =shr-code=.
+  Elements marked =aria-hidden=, such as KaTeX's copy of the math for
+  the eye, are left out.
+- Tables may take the window's full width, their columns line up
+  however far they are indented, and header cells are bold.
+
+This holds after =g= and in Elfeed's readable mode (=R=).  Articles
+opened from the Elfeed search buffer, even in the same article buffer,
+render exactly as before: the package sets no shr or Elfeed variable.
 
 ** Reading progress
 

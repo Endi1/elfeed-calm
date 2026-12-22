@@ -31,6 +31,13 @@
 ;; from the Reading Room, Elfeed's next and previous commands follow
 ;; the Reading Room, and quitting returns to it.
 ;;
+;; An article opened from a view is rendered by shr for reading: filled
+;; to `elfeed-calm-article-width' columns, code shaded, quotations
+;; barred, footnotes moved after the paragraphs referring to them, TeX
+;; shown for math, aria-hidden elements left out and tables as wide as
+;; the window with their columns aligned.  Articles opened from
+;; Elfeed's search render as before.
+;;
 ;; An article opened from a view and left partway through reopens
 ;; there from any view, marked meanwhile with
 ;; `elfeed-calm-partial-mark'; r reads it from its beginning again.
@@ -120,6 +127,7 @@
 (require 'cl-lib)
 (require 'elfeed)
 (require 'elfeed-show)
+(require 'shr)
 
 (defgroup elfeed-calm nil
   "Browse Elfeed by feed instead of by timeline."
@@ -174,6 +182,15 @@ still lists it.  Nothing is deleted or marked read."
                                 (cons :tag "More words than"
                                       (const longer-than) natnum)))))
 
+(defcustom elfeed-calm-article-width 80
+  "Width in columns to fill an article opened from a view to, or nil.
+The article's text is filled to this width, its indentation included,
+or to its window's if that is narrower, in place of `shr-width' and
+`shr-max-width'; its tables may take the window's width.  With
+`shr-use-fonts', a column is the frame's character width.  nil fills
+the article as shr fills any HTML."
+  :type '(choice (natnum :tag "Columns") (const :tag "As shr fills" nil)))
+
 (defface elfeed-calm-title '((t :inherit bold :height 1.2))
   "Face for the Reading Room title line.")
 
@@ -194,6 +211,19 @@ still lists it.  Nothing is deleted or marked read."
 
 (defface elfeed-calm-partial '((t :inherit shadow))
   "Face for `elfeed-calm-partial-mark', after a partly read article's title.")
+
+(defface elfeed-calm-code
+  '((((background light)) :inherit fixed-pitch :background "gray95" :extend t)
+    (((background dark)) :inherit fixed-pitch :background "gray15" :extend t)
+    (t :inherit fixed-pitch))
+  "Face for preformatted text, such as code, in an article opened from a view.")
+
+(defface elfeed-calm-quote-bar '((t :inherit shadow))
+  "Face for the bar beside a quotation in an article opened from a view.")
+
+(defface elfeed-calm-footnote '((t :inherit shadow))
+  "Face for a footnote shown where it is referenced, in an article.
+Only in an article opened from a view of the package.")
 
 (defconst elfeed-calm--tiers
   '(("Favorites" . favorites) ("Regular") ("Casual" . casual)
@@ -1340,6 +1370,9 @@ The article's reading position, the start of its window, is recorded
 before every command in it, and when another article replaces it or
 its buffer is killed; see `elfeed-calm-partial-mark'.
 
+The article is drawn by `elfeed-calm--render', which adjusts shr's
+rendering of its HTML for reading.
+
 `elfeed-show-entry' turns the mode off by resetting the major mode, so
 an article opened from elsewhere in the same buffer is unaffected."
   :interactive nil
@@ -1354,8 +1387,221 @@ an article opened from elsewhere in the same buffer is unaffected."
             "<remap> <quit-window>" #'elfeed-calm-article-quit
             "<remap> <kill-current-buffer>" #'elfeed-calm-article-kill)
   (when elfeed-calm-article-mode
+    (setq-local elfeed-show-refresh-function #'elfeed-calm--render)
     (dolist (hook '(pre-command-hook change-major-mode-hook kill-buffer-hook))
       (add-hook hook #'elfeed-calm--record-position nil t))))
+
+(defun elfeed-calm--render ()
+  "Draw the article as Elfeed does, with shr's rendering adjusted for reading.
+`elfeed-calm--inline-footnotes' runs before readable mode, which then
+keeps the notes it moves into the article."
+  (let ((shr-width (unless elfeed-calm-article-width shr-width))
+        (shr-max-width (or elfeed-calm-article-width shr-max-width))
+        (shr-discard-aria-hidden t)
+        (shr-external-rendering-functions
+         `((pre . elfeed-calm--tag-pre)
+           (blockquote . elfeed-calm--tag-blockquote)
+           (table . elfeed-calm--tag-table)
+           (th . ,(lambda (dom) (shr-fontize-dom dom 'bold)))
+           (math . elfeed-calm--tag-math)
+           (elfeed-calm-footnote . elfeed-calm--tag-footnote)
+           ,@shr-external-rendering-functions))
+        (elfeed-transform-html-functions
+         (cons #'elfeed-calm--inline-footnotes
+               elfeed-transform-html-functions)))
+    ;; shr fills to the selected window: make it the article's own,
+    ;; not a preview's, if the article is displayed.
+    (if-let* ((window (get-buffer-window nil t)))
+        (with-selected-window window
+          (funcall (default-value 'elfeed-show-refresh-function)))
+      (funcall (default-value 'elfeed-show-refresh-function)))))
+
+(defun elfeed-calm--tag-pre (dom)
+  "Render the preformatted DOM in `elfeed-calm-code', indented as around it."
+  (shr-ensure-newline)
+  (let ((start (point)))
+    (shr-tag-pre dom)
+    (add-face-text-property start (point) 'elfeed-calm-code)
+    (save-restriction
+      (narrow-to-region start (point))
+      (goto-char start)
+      (while (not (eobp))
+        (shr-indent)
+        (forward-line 1)))))
+
+(defun elfeed-calm--tag-blockquote (dom)
+  "Render the quotation DOM beside a bar in `elfeed-calm-quote-bar'.
+The bar takes the place of the quotation's first columns of
+indentation, on every line, blank or not.  The quotation is filled
+right away, so that the bar goes on each of its lines."
+  (shr-ensure-paragraph)
+  (let* ((start (point))
+         (end (let ((shr-indentation
+                     (+ shr-indentation (* 2 shr-table-separator-pixel-width))))
+                (shr-generic dom)
+                (shr-fill-lines start (point))
+                (point-marker))))
+    (save-restriction
+      (narrow-to-region start (progn (skip-chars-backward "\n") (point)))
+      (goto-char start)
+      (while (not (eobp))
+        (let* ((display (get-text-property (point) 'display))
+               (space (eq (car-safe display) 'space))
+               (width (if space
+                          (car (plist-get (cdr display) :width))
+                        (skip-chars-forward " ")
+                        (current-column))))
+          (delete-region (pos-bol) (if space (1+ (point)) (point)))
+          (shr-indent)
+          (insert (propertize "│" 'face 'elfeed-calm-quote-bar))
+          (when (> width (if shr-use-fonts 0 (current-column)))
+            (insert (if shr-use-fonts
+                        (propertize " " 'display `(space :align-to (,width)))
+                      (make-string (- width (current-column)) ?\s)))))
+        (forward-line 1)))
+    (goto-char end)
+    (shr-ensure-paragraph)))
+
+(defun elfeed-calm--tag-table (dom)
+  "Render the table DOM as wide as the window, its columns aligned.
+A table of the article, not one nested in a table's cell, may take
+the window's width rather than the text's.  shr aligns a table's
+columns as if it started at the window's edge, which breaks them once
+`shr-indentation', a quotation or a list indents it."
+  (let ((start (point))
+        (indentation (if shr-use-fonts
+                         shr-indentation
+                       (* shr-indentation (frame-char-width))))
+        (shr-internal-width (if (zerop shr-table-depth)
+                                (- (shr--window-width) shr-indentation)
+                              shr-internal-width)))
+    (shr-tag-table dom)
+    (while (setq start (text-property-not-all start (point) 'shr-table-indent
+                                              nil))
+      (put-text-property
+       start (1+ start) 'display
+       `(space :align-to (,(+ (car (nth 2 (get-text-property start 'display)))
+                              indentation))))
+      (cl-incf start))))
+
+(defun elfeed-calm--tag-math (dom)
+  "Render the MathML DOM as its TeX annotation, if it has one."
+  (if-let* ((tex (seq-find (lambda (node)
+                             (equal (dom-attr node 'encoding)
+                                    "application/x-tex"))
+                           (dom-by-tag dom 'annotation))))
+      (let ((delimiter (if (equal (dom-attr dom 'display) "block") "$$" "$"))
+            (start (point)))
+        (when (equal delimiter "$$")
+          (shr-ensure-newline))
+        (shr-insert (concat delimiter (dom-texts tex) delimiter))
+        (shr-add-font start (point) 'shr-code)
+        (when (equal delimiter "$$")
+          (insert "\n")))
+    (shr-generic dom)))
+
+(defun elfeed-calm--inline-footnotes (dom)
+  "Move DOM's footnotes after the paragraphs that refer to them; return DOM.
+A reference is a link whose URL ends in a fragment naming an element
+of the article by its id or data-sanitized-id, as FreshRSS renames
+it; the footnote is that element, or its parent if it is a link.  It
+counts only if it links back to the reference or an element around
+it, or if it is a list item referred to from a superscript.  The
+footnote goes after the paragraph or heading of its first reference,
+at the end of the list item holding it, or else after the block of the
+body holding it, starting with the reference's text.  It loses its
+links back: those to the reference or an element around it, and those
+to no element that show no letter or digit.  The elements it leaves
+holding nothing but rules and blanks go.  The references stay as their
+text, no longer links."
+  (let ((parents (make-hash-table :test #'eq))
+        (ids (make-hash-table :test #'equal))
+        (last (make-hash-table :test #'eq))
+        (notes nil))                    ; (NOTE PLACE REFERENCE...), last first
+    (cl-labels ((walk (node)
+                  (when-let* ((id (or (dom-attr node 'id)
+                                      (dom-attr node 'data-sanitized-id))))
+                    (puthash id node ids))
+                  (dolist (child (dom-non-text-children node))
+                    (puthash child node parents)
+                    (walk child)))
+                (target (link)
+                  (let ((href (dom-attr link 'href)))
+                    (and href (string-match "#\\(.+\\)" href)
+                         (gethash (match-string 1 href) ids))))
+                (around (node)
+                  (cl-loop for above = node then (gethash above parents)
+                           while above collect above))
+                (unlink (node)
+                  (let ((parent (gethash node parents)))
+                    (setcdr (cdr parent) (delq node (dom-children parent)))
+                    parent)))
+      (walk dom)
+      (dolist (link (dom-by-tag dom 'a))
+        (let* ((target (target link))
+               (note (if (eq (dom-tag target) 'a)
+                         (gethash target parents)
+                       target))
+               (around (around link))
+               (known (assq note notes)))
+          (cond
+           ((or (not note) (memq note around)
+                (cl-some (lambda (known) (memq (car known) around)) notes)))
+           (known (nconc known (list link)))
+           ((or (cl-some (lambda (back) (memq (target back) around))
+                         (dom-by-tag note 'a))
+                (and (eq (dom-tag note) 'li) (assq 'sup around)))
+            (when-let* ((place (cl-find-if
+                                (lambda (node)
+                                  (or (memq (dom-tag node)
+                                            '(p li h1 h2 h3 h4 h5 h6))
+                                      (eq (dom-tag (gethash node parents))
+                                          'body)))
+                                around)))
+              (push (list note place link) notes))))))
+      (pcase-dolist (`(,note ,place . ,references) (nreverse notes))
+        (dolist (back (dom-by-tag note 'a))
+          (when (if-let* ((target (target back)))
+                    (cl-some (lambda (reference)
+                               (memq target (around reference)))
+                             references)
+                  (and (string-search "#" (or (dom-attr back 'href) ""))
+                       (not (string-match-p "[[:alnum:]]"
+                                            (dom-texts back "")))))
+            (unlink back)))
+        (let ((marker (dom-texts (car references) ""))
+              (start note)
+              (emptied (unlink note)))
+          (dolist (reference references)
+            (setcar (cdr reference) nil))
+          (while (let ((first (cl-find-if-not
+                               (lambda (child)
+                                 (and (stringp child) (string-blank-p child)))
+                               (dom-children start))))
+                   (and (memq (car-safe first) '(p div)) (setq start first))))
+          (setcdr (cdr start) (cons (concat marker " ") (dom-children start)))
+          (setcar note 'elfeed-calm-footnote)
+          (while (cl-every (lambda (child)
+                             (if (stringp child)
+                                 (string-blank-p child)
+                               (eq (dom-tag child) 'hr)))
+                           (dom-children emptied))
+            (setq emptied (unlink emptied)))
+          (if (eq (dom-tag place) 'li)
+              (dom-append-child place note)
+            (let ((tail (memq (gethash place last place)
+                              (dom-children (gethash place parents)))))
+              (setcdr tail (cons note (cdr tail)))
+              (puthash place note last))))))
+    dom))
+
+(defun elfeed-calm--tag-footnote (dom)
+  "Render the footnote DOM indented, in `elfeed-calm-footnote'."
+  (shr-ensure-paragraph)
+  (let ((shr-indentation (+ shr-indentation
+                            (* 2 shr-table-separator-pixel-width))))
+    (shr-fontize-dom dom 'elfeed-calm-footnote))
+  (shr-ensure-paragraph))
 
 (defun elfeed-calm--set-position (entry position)
   "Make POSITION ENTRY's reading position, or forget it if POSITION is nil.

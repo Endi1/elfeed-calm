@@ -3905,5 +3905,339 @@ Another mark shows instead of …."
         (should (equal (elfeed-calm-test--line)
                        "  Dormant Diary post 2 (reading)"))))))
 
+;;; Article rendering
+
+(defconst elfeed-calm-test--article
+  (format
+   (concat
+    "<div data-sanitized-class=\"post\">"
+    "<ul><li><a href=\"#code\">Code</a></li></ul>"
+    "<p>Calm reading fills each paragraph to a comfortable width, however"
+    " wide its window, as this one shows; <kbd>g</kbd> shows it"
+    " again.<sup data-sanitized-id=\"fnref:1\"><a href=\"%1$sfn:1\">1</a>"
+    "</sup></p>"
+    "<p>Substack writes them<a href=\"%1$sfootnote-1\""
+    " data-sanitized-id=\"footnote-anchor-1\">3</a>, Pandoc"
+    " too<sup><a href=\"%1$sfn4\" data-sanitized-id=\"fnref4\">4</a></sup>."
+    " Broken<a href=\"#fn9\">9</a> and one-way<a href=\"%1$sfn6\">6</a> ones"
+    " stay links.</p>"
+    "Loose text after notes is a paragraph."
+    "<ul><li>An item refers to the fourth again<sup><a href=\"%1$sfn4\">4</a>"
+    "</sup> and to a fifth<sup><a href=\"#fn5\" id=\"fnref5\">5</a></sup>"
+    "</li></ul>"
+    "<h2 id=\"code\"><a href=\"#code\">Code</a>"
+    "<sup><a href=\"%1$sfn:2\">2</a></sup></h2>"
+    "<pre><code>(defun greet (name)\n  (message \"Hi, %%s\" name))\n\n"
+    ";; after a blank line, a line wider than the reading width is never"
+    " filled or broken</code></pre>"
+    "<blockquote><p>A quotation long enough to wrap onto a second line"
+    " beside its bar, as a quotation in a feed often does.</p>"
+    "<blockquote>A nested one.<pre>quoted code</pre></blockquote></blockquote>"
+    "Loose text after a quotation too."
+    "<p>Einstein wrote <span class=\"katex\"><math><semantics><mrow><mi>E</mi>"
+    "</mrow><annotation encoding=\"text/plain\">E equals m c squared"
+    "</annotation>"
+    "<annotation encoding=\"application/x-tex\">E = mc^2</annotation>"
+    "</semantics></math><span aria-hidden=\"true\">E=mc2</span></span>,"
+    " Newton <math><mi>F</mi><mo>=</mo><mi>ma</mi></math>, and"
+    "<math display=\"block\"><semantics><mi>x</mi><annotation"
+    " encoding=\"application/x-tex\">\\int_0^1 x\\,dx</annotation>"
+    "</semantics></math> is a half<sup><a href=\"#code\">§</a></sup>.</p>"
+    "<table><thead><tr><th>Language</th><th>Year</th><th>Notes</th></tr>"
+    "</thead><tbody><tr><td>Lisp</td><td>1958</td><td>The second-oldest"
+    " high-level programming language still in widespread use today</td></tr>"
+    "<tr><td>Emacs Lisp</td><td>1985</td><td>Extends the editor</td></tr>"
+    "</tbody></table></div>"
+    "<div>Written in Emacs<sup><a href=\"#fn7\" id=\"fnref7\">7</a></sup>."
+    " <a href=\"https://dormant.example/\">More from the Dormant Diary</a> ·"
+    " <a href=\"mailto:diary@dormant.example\">Reply to this post by"
+    " email</a> ·"
+    " <a href=\"https://dormant.example/feed\">Subscribe to the Dormant"
+    " Diary's feed</a></div>"
+    "<div data-sanitized-class=\"footnote\"><a data-sanitized-id=\"footnote-1\""
+    " href=\"%1$sfootnote-anchor-1\">3</a><div><p>Substack's note.</p>"
+    "<p>Its second paragraph.</p></div></div>"
+    "<div data-sanitized-class=\"footnotes\">Notes<hr><ol>"
+    "<li data-sanitized-id=\"fn:1\">\n<p>The first note, long enough to wrap"
+    " onto a second line, keeps its indentation there.&#160;"
+    "<a href=\"%1$sfnref:1\">&#8617;</a></p></li>"
+    "<li data-sanitized-id=\"fn:2\"><p>The second note, with a"
+    " link <a href=\"https://example.org/\">↗</a> and a"
+    " <a href=\"#appendix\">missing</a> one."
+    " <a href=\"%1$sfnref:2\">↩</a></p></li></ol></div>"
+    "<section data-sanitized-class=\"footnotes\"><hr><ol>"
+    "<li data-sanitized-id=\"fn4\">The fourth note."
+    " <a href=\"%1$sfnref4\">↩</a></li></ol></section>"
+    "<section class=\"footnotes\"><hr><ol><li id=\"fn5\">The fifth note."
+    " <a href=\"#fnref5\">↩︎</a></li><li id=\"fn6\">A one-way note.</li>"
+    "<li id=\"fn7\">The seventh note. <a href=\"#fnref7\">↩</a></li></ol>"
+    "</section>")
+   "https://dormant.example/feed/post-2#")
+  "An article with notes, code, quotations, math and a table, as HTML.
+Its notes are written as FreshRSS delivers them, with data-sanitized-id
+and links to the article's URL, from Markdown, Pandoc and Substack, but
+for the fifth to seventh, written as a feed fetched directly writes
+them.  The article proper is wrapped in a div, which readable mode
+keeps: it leaves out the line after it and the notes' lists.")
+
+(defun elfeed-calm-test--visible ()
+  "Return the current article's text as it is displayed, without headers.
+Each space displayed as a stretch is expanded to the columns it takes,
+one pixel being one column in batch, and trailing spaces are dropped."
+  (let ((column 0) (text nil))
+    (cl-loop for position from (1+ (text-property-any
+                                    (point-min) (point-max)
+                                    'elfeed-entry-content t))
+             below (point-max)
+             for char = (char-after position)
+             for display = (get-text-property position 'display)
+             for width = (and (eq (car-safe display) 'space)
+                              (let ((width (plist-get (cdr display) :width))
+                                    (align (plist-get (cdr display) :align-to)))
+                                (if width
+                                    (car width)
+                                  (max 0 (- (car align) column)))))
+             do (push (if width (make-string width ?\s) (string char)) text)
+             do (setq column (if (eq char ?\n) 0 (+ column (or width 1)))))
+    (replace-regexp-in-string " +$" "" (apply #'concat (nreverse text)))))
+
+(defun elfeed-calm-test--faces-of (face)
+  "Return the texts of the current buffer in FACE, alone or among others."
+  (cl-loop for (text . value) in (elfeed-calm-test--runs 'face)
+           when (memq face (ensure-list value))
+           collect text))
+
+(defmacro elfeed-calm-test-with-wide-frame (&rest body)
+  "Run BODY in a frame 140 columns wide, restoring its width afterwards.
+shr fills by columns, as it fills on a terminal: batch Emacs cannot
+measure the screen lines it would fill by pixels."
+  (declare (indent 0) (debug t))
+  `(let ((width (frame-width))
+         (shr-use-fonts nil))
+     (unwind-protect
+         (progn (set-frame-width nil 140) ,@body)
+       (set-frame-width nil width))))
+
+(ert-deftest elfeed-calm-test-article-rendering ()
+  "An article opened from a view is rendered for reading.
+Each note shows indented after the paragraph, heading or item that
+first refers to it, or else after the block holding it, whole but for
+its links back, and its references become plain text.  A link to a
+heading, to nothing or to a note without a link back stays a link, and
+only that note stays in its list, as does the text beside the lists.
+Code is shaded, indented as the text and never broken, quotations
+carry a bar on every line, TeX shows in place of MathML and
+aria-hidden copies are gone.  Table columns line up and headers are
+bold.  The user's own rendering functions still apply.
+The feed's :readable turns readable mode on, which leaves out what
+lies outside the article proper, and R turns it off and on again: the
+notes still show where they are referred to.  Refreshing with g keeps
+all this."
+  (elfeed-calm-test-with-fixture
+    (elfeed-calm-test-with-wide-frame
+      (let ((entry (elfeed-calm-test--entry "https://dormant.example/feed" 2))
+            (shr-indentation 4)
+            (shr-external-rendering-functions
+             `((kbd . ,(lambda (dom)
+                         (shr-fontize-dom dom 'help-key-binding))))))
+        (setf (elfeed-entry-content entry)
+              (elfeed-ref elfeed-calm-test--article)
+              (elfeed-entry-content-type entry) 'html)
+        (setf (elfeed-meta (elfeed-entry-feed entry) :readable) t)
+        (call-interactively #'elfeed-calm)
+        (elfeed-calm-test--goto "  Dormant Diary post 2")
+        (execute-kbd-macro (kbd "RET"))
+        (let ((text "    * Code
+
+    Calm reading fills each paragraph to a comfortable width, however wide its
+    window, as this one shows; g shows it again.1
+
+      1 The first note, long enough to wrap onto a second line, keeps its
+      indentation there.
+
+    Substack writes them3, Pandoc too4. Broken9 and one-way6 ones stay links.
+
+      3 Substack's note.
+
+      Its second paragraph.
+
+      4 The fourth note.
+
+    Loose text after notes is a paragraph.
+
+    * An item refers to the fourth again4 and to a fifth5
+
+        5 The fifth note.
+
+    Code2
+
+      2 The second note, with a link ↗ and a missing one.
+
+    (defun greet (name)
+      (message \"Hi, %s\" name))
+
+    ;; after a blank line, a line wider than the reading width is never filled or broken
+
+    │ A quotation long enough to wrap onto a second line beside its bar, as a
+    │ quotation in a feed often does.
+    │
+    │ │ A nested one.
+    │ │ quoted code
+
+    Loose text after a quotation too.
+
+    Einstein wrote $E = mc^2$, Newton F=ma, and
+    $$\\int_0^1 x\\,dx$$
+    is a half§.
+
+      Language   Year  Notes
+      Lisp       1958  The second-oldest high-level programming language still in widespread use today
+      Emacs Lisp 1985  Extends the editor
+"))
+          (should (equal (elfeed-calm-test--visible) text))
+          (should (equal (mapcar #'car (elfeed-calm-test--runs 'shr-url))
+                         '("https://dormant.example/feed/post-2"
+                           "Code" "9" "6" "Code" "↗" "missing" "§")))
+          (should (equal (string-clean-whitespace
+                          (cl-loop for char from (point-min) below (point-max)
+                                   concat (if (memq 'elfeed-calm-footnote
+                                                    (ensure-list
+                                                     (get-text-property
+                                                      char 'face)))
+                                              (string (char-after char))
+                                            " ")))
+                         (concat "1 The first note, long enough to wrap"
+                                 " onto a second line, keeps its"
+                                 " indentation there. 3 Substack's note."
+                                 " Its second paragraph. 4 The fourth note."
+                                 " 5 The fifth note. 2 The second note,"
+                                 " with a link ↗ and a missing one.")))
+          (should (equal (elfeed-calm-test--faces-of 'help-key-binding) '("g")))
+          (should (equal (elfeed-calm-test--faces-of 'elfeed-calm-quote-bar)
+                         (make-list 7 "│")))
+          (should (equal (apply #'concat (elfeed-calm-test--faces-of
+                                          'elfeed-calm-code))
+                         "(defun greet (name)
+  (message \"Hi, %s\" name))
+
+;; after a blank line, a line wider than the reading width is never filled or broken
+quoted code
+"))
+          (should (equal (elfeed-calm-test--faces-of 'shr-code)
+                         '("$E = mc^2$" "$$\\int_0^1 x\\,dx$$")))
+          (should (equal (elfeed-calm-test--faces-of 'bold)
+                         '("Language" "Year" "Notes")))
+          (execute-kbd-macro (kbd "g"))
+          (should (equal (elfeed-calm-test--visible) text))
+          (execute-kbd-macro (kbd "R"))
+          (should (equal (elfeed-calm-test--visible)
+                         (concat text "    Written in Emacs7. More from"
+                                 " the Dormant Diary · Reply to this post"
+                                 " by email
+    · Subscribe to the Dormant Diary's feed
+
+      7 The seventh note.
+
+    Notes
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+
+    1 A one-way note.
+")))
+          (execute-kbd-macro (kbd "R"))
+          (should (equal (elfeed-calm-test--visible) text)))))))
+
+(ert-deftest elfeed-calm-test-article-width ()
+  "An article from a view fills to `elfeed-calm-article-width' columns.
+A narrower window fills it to the window's width, even for a preview
+beside a wider view, and `shr-width' does not apply.  An article
+`elfeed-show-entry-switch' leaves undisplayed is still drawn in its
+own buffer, to the selected window's width.  With the option nil, it
+fills as shr fills any HTML, to `shr-width' columns.  A changed width
+shows once the article is redrawn.  Tables, but for one nested in
+another, fill the window however far they are indented, whatever the
+option."
+  (elfeed-calm-test-with-fixture
+    (elfeed-calm-test-with-wide-frame
+      (let ((entry (elfeed-calm-test--entry "https://dormant.example/feed" 2))
+            (shr-width 100)
+            (shr-indentation 4)
+            (widest (lambda (word)
+                      (apply #'max (mapcar #'length
+                                           (seq-filter
+                                            (apply-partially #'string-search
+                                                             word)
+                                            (split-string
+                                             (elfeed-calm-test--visible)
+                                             "\n")))))))
+        (setf (elfeed-entry-content entry)
+              (elfeed-ref
+               (format (concat "<p>%s</p><table><tr><td>%s</td><td>end</td>"
+                               "</tr></table><table><tr><td>in</td><td><table>"
+                               "<tr><td>%s</td></tr></table></td></tr></table>")
+                       (string-join (make-list 60 "Lorem ipsum") " ")
+                       (string-join (make-list 60 "Dolor sit") " ")
+                       (string-join (make-list 60 "Amet") " ")))
+              (elfeed-entry-content-type entry) 'html)
+        (call-interactively #'elfeed-calm)
+        (elfeed-calm-test--goto "  Dormant Diary post 2")
+        (let ((view (buffer-string))
+              (elfeed-show-entry-switch #'ignore))
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-string) view))
+          (with-current-buffer "*elfeed-entry*"
+            (should (<= 75 (funcall widest "Lorem") 80))))
+        (execute-kbd-macro (kbd "RET"))
+        (should (<= 75 (funcall widest "Lorem") 80))
+        (should (< 130 (funcall widest "Dolor") (window-body-width)))
+        (should (< (funcall widest "Amet") (window-body-width)))
+        (let ((elfeed-calm-article-width 40))
+          (execute-kbd-macro (kbd "g"))
+          (should (<= 35 (funcall widest "Lorem") 40)))
+        (let ((elfeed-calm-article-width nil))
+          (execute-kbd-macro (kbd "g"))
+          (should (<= 95 (funcall widest "Lorem") shr-width)))
+        (execute-kbd-macro (kbd "q"))
+        (split-window-right 100)
+        (let ((even-window-sizes nil))
+          (execute-kbd-macro (kbd "SPC")))
+        (with-selected-window (get-buffer-window "*elfeed-entry*")
+          (should (< (funcall widest "Lorem") (window-body-width) 80))
+          (should (<= (- (window-body-width) 10) (funcall widest "Dolor")
+                      (window-body-width))))))))
+
+(ert-deftest elfeed-calm-test-article-rendering-only-from-views ()
+  "An article opened from Elfeed's search renders as Elfeed renders it.
+Even in the buffer of an article opened from a view, its notes stay
+in their lists, its quotations carry no bar, its math shows MathML and
+its aria-hidden copy, and it fills its wide window.  Opening articles
+from views changes none of shr's or Elfeed's variables."
+  (elfeed-calm-test-with-fixture
+    (elfeed-calm-test-with-wide-frame
+      (let ((entry (elfeed-calm-test--entry elfeed-calm-test--journal 2))
+            (elfeed-search-filter "@6-months-ago")
+            (globals '(shr-width shr-max-width shr-discard-aria-hidden
+                       shr-external-rendering-functions
+                       elfeed-transform-html-functions
+                       elfeed-show-refresh-function)))
+        (setf (elfeed-entry-content entry)
+              (elfeed-ref elfeed-calm-test--article)
+              (elfeed-entry-content-type entry) 'html)
+        (let ((values (mapcar #'symbol-value globals)))
+          (call-interactively #'elfeed-calm)
+          (elfeed-calm-test--goto "  Served Journal post 2")
+          (execute-kbd-macro (kbd "RET M-x elfeed-search RET"))
+          (goto-char (point-min))
+          (re-search-forward "Served Journal post 2")
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-name) "*elfeed-entry*"))
+          (should (equal (mapcar #'symbol-value globals) values))
+          (should (equal (mapcar #'default-value globals) values)))
+        (let ((text (elfeed-calm-test--visible)))
+          (should (string-match-p "wide its window, as this" text))
+          (should (string-match-p "again\\.1\n\nSubstack" text))
+          (should (string-match-p "E=mc2, Newton F=ma, and" text))
+          (should-not (string-match-p "│\\|\\$" text)))))))
+
 (provide 'elfeed-calm-test)
 ;;; elfeed-calm-test.el ends here
