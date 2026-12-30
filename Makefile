@@ -13,7 +13,7 @@ EVIL_DIR   ?= $(or $(firstword $(wildcard $(ELPA)/evil-[0-9]*[0-9])),$(ELPA)/evi
 BATCH = $(EMACS) -Q --batch -L . -L $(ELFEED_DIR) -L $(COMPAT_DIR) \
 	--eval '(setq load-prefer-newer t)'
 
-.PHONY: check test compile clean
+.PHONY: check test compile secrets clean
 
 check: compile test
 
@@ -23,6 +23,9 @@ test:
 compile:
 	$(BATCH) --eval '(setq byte-compile-error-on-warn t)' \
 	  -f batch-byte-compile elfeed-calm.el
+
+secrets:
+	gitleaks git . -v --redact
 
 clean:
 	rm -f *.elc test/*.elc
