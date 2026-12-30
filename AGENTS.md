@@ -1,5 +1,9 @@
 # Agent guidelines
 
+## Plan
+
+- Every time you complete an item from `PLAN.org`, mark it as done in the file as well: change its `- [ ]` to `- [X]` in the same piece of work.
+
 ## Testing
 
 - Every implemented feature must ship with end-to-end tests. A feature without them is not done.
