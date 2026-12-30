@@ -2,8 +2,7 @@
 
 An alternative frontend for [[https://github.com/emacs-elfeed/elfeed][Elfeed]] that groups articles by feed, so
 that opening Elfeed after a few weeks away feels like browsing a
-bookshelf rather than clearing an inbox.  See =PLAN.org= for the
-roadmap.
+bookshelf rather than clearing an inbox.
 
 * Installation
 
